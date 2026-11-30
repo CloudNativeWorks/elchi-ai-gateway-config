@@ -214,6 +214,8 @@ func merge(docs []Document, sources []string) *Merged {
 			m.Gateways = append(m.Gateways, g)
 		}
 		m.Limits = append(m.Limits, docs[i].Spec.Limits...)
+		m.Consumers = append(m.Consumers, docs[i].Spec.Consumers...)
+		m.Pricing = append(m.Pricing, docs[i].Spec.Pricing...)
 		if c := docs[i].Spec.Capture; c != nil {
 			for _, r := range c.Recipients {
 				if !slices.Contains(m.Recipients, r) {

@@ -41,6 +41,17 @@ merged, err := aigwconfig.LoadFiles([]aigwconfig.File{{Name: "00-providers.yaml"
   `output_tokens * 4u`.
 - **Request capture:** a gateway that captures full content needs valid age
   X25519 recipients (`spec.capture.recipients`).
+- **Consumers** (`spec.consumers`, for gateways with `requireKey: true`):
+  - names are unique; keys are `KeyHash(key)` values (`sha256:<hex>`), never
+    the `sk-elchi-…` key itself, and a key belongs to one consumer;
+  - the gateways and providers a consumer lists exist;
+  - quotas: tokens per day/month, requests per minute/day, cost per
+    day/month (non-negative).
+- **Pricing** (`spec.pricing`): per model per million tokens, optionally per
+  provider (that entry wins); one price per provider and model.
+
+`Merged.Warnings()` also names keyed gateways nobody may use, consumers
+listing a gateway that requires no key, and cost quotas without prices.
 
 Any error rejects the whole set. Decoding is strict: unknown fields are
 errors.

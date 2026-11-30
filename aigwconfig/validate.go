@@ -70,6 +70,16 @@ func (d *Document) validate() error {
 	if err := validateLimits(d.Spec.Limits); err != nil {
 		errs = append(errs, fmt.Errorf("spec.limits: %w", err))
 	}
+	for i := range d.Spec.Consumers {
+		if err := d.Spec.Consumers[i].validate(); err != nil {
+			errs = append(errs, fmt.Errorf("spec.consumers[%d] (%s): %w", i, d.Spec.Consumers[i].Name, err))
+		}
+	}
+	for i := range d.Spec.Pricing {
+		if err := d.Spec.Pricing[i].validate(); err != nil {
+			errs = append(errs, fmt.Errorf("spec.pricing[%d] (%s): %w", i, d.Spec.Pricing[i].Model, err))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -372,5 +382,8 @@ func (m *Merged) validate() error {
 		keys[l.MetadataKey] = true
 	}
 
+	if err := m.validateConsumers(providers, gateways); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }

@@ -1,0 +1,237 @@
+package aigwconfig
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Consumer is who may use the keyed gateways of the set: an application, a
+// team or a person, identified by elchi virtual keys (`sk-elchi-…`, sent as
+// `Authorization: Bearer`). Only key hashes are configured; the key itself is
+// shown once by the control plane and never stored.
+type Consumer struct {
+	Name string `yaml:"name" json:"name"`
+	// Keys are KeyHash values of the consumer's virtual keys (several, so a
+	// key can be rotated without downtime).
+	Keys []string `yaml:"keys" json:"keys"`
+	// Gateways, Providers and Models narrow what the consumer may use; empty
+	// allows all (of the keyed gateways; of their providers and models).
+	Gateways  []string `yaml:"gateways" json:"gateways,omitempty"`
+	Providers []string `yaml:"providers" json:"providers,omitempty"`
+	Models    []string `yaml:"models" json:"models,omitempty"`
+	// Quota caps the consumer's use; a request past one gets 429.
+	Quota *Quota `yaml:"quota" json:"quota,omitempty"`
+	// Disabled refuses every key of the consumer (401) and keeps its usage.
+	Disabled bool `yaml:"disabled" json:"disabled,omitempty"`
+}
+
+// Quota is a consumer's limits; zero means no limit. Periods are calendar
+// periods in UTC (day, month); requests per minute is a sliding minute.
+type Quota struct {
+	TokensPerDay      uint64 `yaml:"tokensPerDay" json:"tokensPerDay,omitempty"`
+	TokensPerMonth    uint64 `yaml:"tokensPerMonth" json:"tokensPerMonth,omitempty"`
+	RequestsPerMinute uint64 `yaml:"requestsPerMinute" json:"requestsPerMinute,omitempty"`
+	RequestsPerDay    uint64 `yaml:"requestsPerDay" json:"requestsPerDay,omitempty"`
+	// CostPerDay / CostPerMonth are in the price table's currency (USD),
+	// computed from token usage × spec.pricing.
+	CostPerDay   float64 `yaml:"costPerDay" json:"costPerDay,omitempty"`
+	CostPerMonth float64 `yaml:"costPerMonth" json:"costPerMonth,omitempty"`
+}
+
+// HasCost reports whether the quota limits spending.
+func (q *Quota) HasCost() bool { return q != nil && (q.CostPerDay > 0 || q.CostPerMonth > 0) }
+
+// Price is what a model costs per million tokens. Provider is optional: a
+// price for the model on any provider, overridden by a provider-specific one.
+type Price struct {
+	Provider           string  `yaml:"provider" json:"provider,omitempty"`
+	Model              string  `yaml:"model" json:"model"`
+	InputPerMTok       float64 `yaml:"inputPerMTok" json:"inputPerMTok"`
+	OutputPerMTok      float64 `yaml:"outputPerMTok" json:"outputPerMTok"`
+	CachedInputPerMTok float64 `yaml:"cachedInputPerMTok" json:"cachedInputPerMTok,omitempty"`
+}
+
+// Cost is the price of the given token counts. Cached input tokens are
+// part of the input count; they are charged at the cached rate when one is
+// set.
+func (p Price) Cost(input, output, cachedInput uint64) float64 {
+	cached := min(cachedInput, input)
+	rate := p.CachedInputPerMTok
+	if rate == 0 {
+		rate = p.InputPerMTok
+	}
+	return (float64(input-cached)*p.InputPerMTok + float64(cached)*rate + float64(output)*p.OutputPerMTok) / 1e6
+}
+
+// KeyPrefix starts every elchi virtual key.
+const KeyPrefix = "sk-elchi-"
+
+// KeyHash is the configured form of a virtual key: "sha256:<hex>".
+func KeyHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+var keyHashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+func (c *Consumer) validate() error {
+	var errs []error
+	if c.Name == "" {
+		errs = append(errs, errors.New("name is required"))
+	} else if !nameRe.MatchString(c.Name) {
+		errs = append(errs, fmt.Errorf("name %q must be a lowercase DNS-label (a-z, 0-9, '-')", c.Name))
+	}
+	seen := make(map[string]bool, len(c.Keys))
+	for i, k := range c.Keys {
+		switch {
+		case strings.HasPrefix(k, KeyPrefix):
+			errs = append(errs, fmt.Errorf("keys[%d]: a key itself, not its hash: configure KeyHash(key) (\"sha256:<hex>\")", i))
+		case !keyHashRe.MatchString(k):
+			errs = append(errs, fmt.Errorf("keys[%d]: %q is not \"sha256:<64 hex>\"", i, k))
+		case seen[k]:
+			errs = append(errs, fmt.Errorf("keys[%d]: listed more than once", i))
+		}
+		seen[k] = true
+	}
+	if q := c.Quota; q != nil {
+		for name, v := range map[string]float64{"costPerDay": q.CostPerDay, "costPerMonth": q.CostPerMonth} {
+			if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+				errs = append(errs, fmt.Errorf("quota.%s must be a non-negative amount", name))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (p *Price) validate() error {
+	var errs []error
+	if p.Model == "" {
+		errs = append(errs, errors.New("model is required"))
+	}
+	for name, v := range map[string]float64{"inputPerMTok": p.InputPerMTok, "outputPerMTok": p.OutputPerMTok, "cachedInputPerMTok": p.CachedInputPerMTok} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			errs = append(errs, fmt.Errorf("%s must be a non-negative amount", name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// validateConsumers checks the merged consumers and prices against the
+// set: unique names, a key in one consumer only, references to declared
+// gateways and providers, one price per provider and model.
+func (m *Merged) validateConsumers(providers, gateways map[string]bool) error {
+	var errs []error
+	names := make(map[string]bool, len(m.Consumers))
+	keyOwner := make(map[string]string)
+	for _, c := range m.Consumers {
+		if c.Name != "" {
+			if names[c.Name] {
+				errs = append(errs, fmt.Errorf("consumer %q is declared more than once", c.Name))
+			}
+			names[c.Name] = true
+		}
+		for _, k := range c.Keys {
+			if prev, ok := keyOwner[k]; ok && prev != c.Name {
+				errs = append(errs, fmt.Errorf("a key of consumer %q is also a key of consumer %q", c.Name, prev))
+			}
+			keyOwner[k] = c.Name
+		}
+		for _, g := range c.Gateways {
+			if !gateways[g] {
+				errs = append(errs, fmt.Errorf("consumer %q: unknown gateway %q", c.Name, g))
+			}
+		}
+		for _, p := range c.Providers {
+			if !providers[p] {
+				errs = append(errs, fmt.Errorf("consumer %q: unknown provider %q", c.Name, p))
+			}
+		}
+	}
+	prices := make(map[[2]string]bool, len(m.Pricing))
+	for _, p := range m.Pricing {
+		if p.Provider != "" && !providers[p.Provider] {
+			errs = append(errs, fmt.Errorf("pricing: model %q names unknown provider %q", p.Model, p.Provider))
+		}
+		k := [2]string{p.Provider, p.Model}
+		if prices[k] {
+			errs = append(errs, fmt.Errorf("pricing: model %q (provider %q) is priced more than once", p.Model, p.Provider))
+		}
+		prices[k] = true
+	}
+	return errors.Join(errs...)
+}
+
+// consumerWarnings lists consumer settings that are accepted but likely wrong.
+func (m *Merged) consumerWarnings() []string {
+	var out []string
+	keyed := make(map[string]bool)
+	for _, g := range m.Gateways {
+		if g.RequireKey {
+			keyed[g.Name] = true
+		}
+	}
+	for _, g := range m.Gateways {
+		if !g.RequireKey {
+			continue
+		}
+		if !slices.ContainsFunc(m.Consumers, func(c Consumer) bool {
+			return !c.Disabled && len(c.Keys) > 0 && (len(c.Gateways) == 0 || slices.Contains(c.Gateways, g.Name))
+		}) {
+			out = append(out, fmt.Sprintf("gateway %q requires a key but no enabled consumer with a key may use it: every request gets 401", g.Name))
+		}
+	}
+	for _, c := range m.Consumers {
+		for _, g := range c.Gateways {
+			if !keyed[g] && slices.ContainsFunc(m.Gateways, func(x Gateway) bool { return x.Name == g }) {
+				out = append(out, fmt.Sprintf("consumer %q lists gateway %q, which requires no key: anyone may use it, and its use is not counted for the consumer", c.Name, g))
+			}
+		}
+		if c.Quota.HasCost() && len(m.Pricing) == 0 {
+			out = append(out, fmt.Sprintf("consumer %q has a cost quota but spec.pricing is empty: its cost stays 0", c.Name))
+		}
+	}
+	return out
+}
+
+// Consumer returns the consumer a key hash belongs to.
+func (m *Merged) Consumer(keyHash string) (*Consumer, bool) {
+	for i := range m.Consumers {
+		if slices.Contains(m.Consumers[i].Keys, keyHash) {
+			return &m.Consumers[i], true
+		}
+	}
+	return nil, false
+}
+
+// PriceOf returns the price of a model on a provider: the provider-specific
+// entry, else the model's provider-less one.
+func (m *Merged) PriceOf(provider, model string) (Price, bool) {
+	var any Price
+	found := false
+	for _, p := range m.Pricing {
+		if p.Model != model {
+			continue
+		}
+		if p.Provider == provider {
+			return p, true
+		}
+		if p.Provider == "" {
+			any, found = p, true
+		}
+	}
+	return any, found
+}
+
+// Allows reports whether the consumer may use the model of the gateway,
+// served by the provider.
+func (c *Consumer) Allows(gateway, provider, model string) bool {
+	return (len(c.Gateways) == 0 || slices.Contains(c.Gateways, gateway)) &&
+		(len(c.Providers) == 0 || slices.Contains(c.Providers, provider)) &&
+		(len(c.Models) == 0 || slices.Contains(c.Models, model))
+}

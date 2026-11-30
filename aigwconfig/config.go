@@ -82,6 +82,10 @@ type Spec struct {
 	// Capture carries set-wide request-log settings (the content encryption
 	// recipients); per-gateway levels live on Gateway.Capture.
 	Capture *CaptureSpec `yaml:"capture" json:"capture,omitempty"`
+	// Consumers may use the gateways that require a key (Gateway.RequireKey).
+	Consumers []Consumer `yaml:"consumers" json:"consumers,omitempty"`
+	// Pricing prices models per million tokens, for cost quotas and usage.
+	Pricing []Price `yaml:"pricing" json:"pricing,omitempty"`
 }
 
 // CaptureSpec is the set-wide part of request capture.
@@ -201,6 +205,9 @@ type Gateway struct {
 	// Capture configures the request log for this gateway (default:
 	// metadata rows, no content).
 	Capture *GatewayCapture `yaml:"capture" json:"capture,omitempty"`
+	// RequireKey admits only consumers' virtual keys (401 otherwise) and
+	// applies their model allowlists and quotas.
+	RequireKey bool `yaml:"requireKey" json:"requireKey,omitempty"`
 }
 
 // IsDefault reports whether the gateway is the catch-all for unclaimed hosts.
@@ -311,6 +318,10 @@ type Merged struct {
 	Limits    []Limit    `json:"limits"`
 	// Recipients is the de-duplicated union of spec.capture.recipients.
 	Recipients []string `json:"recipients,omitempty"`
+	// Consumers and Pricing are the union of every document's (omitted from
+	// the hash when empty, so a set without them keeps its version).
+	Consumers []Consumer `json:"consumers,omitempty"`
+	Pricing   []Price    `json:"pricing,omitempty"`
 	// Sources are the file paths that contributed, in load order. Excluded
 	// from the hash so identical content in renamed files stays Unchanged.
 	Sources []string `json:"-"`
@@ -360,6 +371,7 @@ type GatewaySummary struct {
 // printed by `validate`).
 func (m *Merged) Warnings() []string {
 	var out []string
+	out = append(out, m.consumerWarnings()...)
 	for _, f := range m.looseFiles {
 		out = append(out, f+" is readable beyond its owner; conf.d files carry provider credentials and Envoy's user is in the elchi group — chmod 0600")
 	}
