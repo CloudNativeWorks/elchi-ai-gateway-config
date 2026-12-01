@@ -191,7 +191,7 @@ func (m *Merged) consumerWarnings() []string {
 	// an unpriced model refused to consumers with a cost quota: one warning
 	// per model, not per consumer (thousands of consumers × models were
 	// millions of lines, logged on every reload)
-	type unpriced struct{ gateway, model, provider string }
+	type unpriced struct{ gateway, model, provider, asked string }
 	refused := map[unpriced][]string{}
 	priced := map[[2]string]bool{} // PriceOf scans the table: once per provider and model
 	var order []unpriced
@@ -202,8 +202,12 @@ func (m *Merged) consumerWarnings() []string {
 			if len(names) > 3 {
 				shown += fmt.Sprintf(" and %d more", len(names)-3)
 			}
-			out = append(out, fmt.Sprintf("model %q (provider %q) of gateway %q has no price: %d consumer(s) with a cost quota (%s) are refused it (403)",
-				k.model, k.provider, k.gateway, len(names), shown))
+			provider := fmt.Sprintf("provider %q", k.provider)
+			if k.asked != k.model {
+				provider += fmt.Sprintf(", asked for %q", k.asked)
+			}
+			out = append(out, fmt.Sprintf("model %q (%s) of gateway %q has no price: %d consumer(s) with a cost quota (%s) are refused it (403)",
+				k.model, provider, k.gateway, len(names), shown))
 		}
 	}
 	keyed := make(map[string]bool)
@@ -238,21 +242,29 @@ func (m *Merged) consumerWarnings() []string {
 			}
 			for _, md := range g.Models {
 				served[md.Model] = true
-				if !c.Allows(g.Name, md.Provider, md.Model) || !c.Quota.HasCost() || len(m.Pricing) == 0 {
+				if !c.Quota.HasCost() || len(m.Pricing) == 0 {
 					continue
 				}
-				pk := [2]string{md.Provider, md.Model}
-				ok, seen := priced[pk]
-				if !seen {
-					_, ok = m.PriceOf(md.Provider, md.Model)
-					priced[pk] = ok
-				}
-				if !ok {
-					k := unpriced{g.Name, md.Model, md.Provider}
-					if refused[k] == nil {
-						order = append(order, k)
+				// every provider that may serve it, priced under the name
+				// it is asked for (what its usage is billed by)
+				for _, e := range md.Candidates() {
+					if !c.Allows(g.Name, e.Provider, md.Model) {
+						continue
 					}
-					refused[k] = append(refused[k], c.Name)
+					asked := m.ProviderModel(e, md.Model)
+					pk := [2]string{e.Provider, asked}
+					ok, seen := priced[pk]
+					if !seen {
+						_, ok = m.PriceOf(e.Provider, asked)
+						priced[pk] = ok
+					}
+					if !ok {
+						k := unpriced{g.Name, md.Model, e.Provider, asked}
+						if refused[k] == nil {
+							order = append(order, k)
+						}
+						refused[k] = append(refused[k], c.Name)
+					}
 				}
 			}
 		}

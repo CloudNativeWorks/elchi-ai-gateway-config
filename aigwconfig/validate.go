@@ -119,8 +119,16 @@ func (g *Gateway) validate() error {
 			}
 			seenModel[m.Model] = true
 		}
-		if m.Provider == "" {
+		if m.Provider == "" && len(m.Providers) == 0 {
 			errs = append(errs, fmt.Errorf("models[%d] (%s): provider is required", i, m.Model))
+		}
+		for _, e := range m.validateProviders() {
+			errs = append(errs, fmt.Errorf("models[%d] (%s): %w", i, m.Model, e))
+		}
+	}
+	if g.Failover != nil {
+		for _, e := range g.Failover.validate() {
+			errs = append(errs, fmt.Errorf("failover: %w", e))
 		}
 	}
 
@@ -353,8 +361,10 @@ func (m *Merged) validate() error {
 			}
 		}
 		for _, md := range g.Models {
-			if md.Provider != "" && !providers[md.Provider] {
-				errs = append(errs, fmt.Errorf("gateway %q: model %q references unknown provider %q", g.Name, md.Model, md.Provider))
+			for _, p := range md.ProviderNames() {
+				if !providers[p] {
+					errs = append(errs, fmt.Errorf("gateway %q: model %q references unknown provider %q", g.Name, md.Model, p))
+				}
 			}
 		}
 	}

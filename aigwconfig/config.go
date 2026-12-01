@@ -214,6 +214,9 @@ type Gateway struct {
 	// Sensitive overrides the project's sensitive-data policy for this
 	// gateway, type by type.
 	Sensitive *SensitivePolicy `yaml:"sensitive" json:"sensitive,omitempty"`
+	// Failover: how its models with several providers retry (defaults:
+	// EffectiveFailover).
+	Failover *Failover `yaml:"failover" json:"failover,omitempty"`
 }
 
 // IsDefault reports whether the gateway is the catch-all for unclaimed hosts.
@@ -300,7 +303,10 @@ type Header struct {
 // extproc sets.
 type Model struct {
 	Model    string `yaml:"model" json:"model"`
-	Provider string `yaml:"provider" json:"provider"`
+	Provider string `yaml:"provider" json:"provider,omitempty"`
+	// Providers serve the model together instead of one Provider: weighted
+	// within a priority level, the next level on failure (Failover).
+	Providers []ModelProvider `yaml:"providers" json:"providers,omitempty"`
 	// OwnedBy is reported in /v1/models; defaults to the provider type.
 	OwnedBy string `yaml:"ownedBy" json:"ownedBy,omitempty"`
 }
@@ -394,6 +400,7 @@ func (m *Merged) Warnings() []string {
 			}
 		}
 	}
+	out = append(out, m.mixedAPIWarnings()...)
 	for _, f := range m.looseFiles {
 		out = append(out, f+" is readable beyond its owner; conf.d files carry provider credentials and Envoy's user is in the elchi group — chmod 0600")
 	}
