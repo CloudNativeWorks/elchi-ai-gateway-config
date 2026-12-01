@@ -195,6 +195,27 @@ func (m *Merged) consumerWarnings() []string {
 		if c.Quota.HasCost() && len(m.Pricing) == 0 {
 			out = append(out, fmt.Sprintf("consumer %q has a cost quota but spec.pricing is empty: its cost stays 0", c.Name))
 		}
+		served := map[string]bool{}
+		for _, g := range m.Gateways {
+			if !g.RequireKey || (len(c.Gateways) > 0 && !slices.Contains(c.Gateways, g.Name)) {
+				continue
+			}
+			for _, md := range g.Models {
+				served[md.Model] = true
+				if !c.Allows(g.Name, md.Provider, md.Model) || !c.Quota.HasCost() || len(m.Pricing) == 0 {
+					continue
+				}
+				if _, ok := m.PriceOf(md.Provider, md.Model); !ok {
+					out = append(out, fmt.Sprintf("consumer %q has a cost quota and model %q (provider %q) of gateway %q has no price: its requests for it are refused (403)",
+						c.Name, md.Model, md.Provider, g.Name))
+				}
+			}
+		}
+		for _, model := range c.Models {
+			if !served[model] {
+				out = append(out, fmt.Sprintf("consumer %q lists model %q, which no gateway requiring a key that it may use serves (names match exactly): the entry allows nothing", c.Name, model))
+			}
+		}
 	}
 	return out
 }

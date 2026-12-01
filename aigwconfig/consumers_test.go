@@ -137,6 +137,24 @@ func TestConsumerWarnings(t *testing.T) {
 			t.Errorf("missing warning %q in\n%s", want, w)
 		}
 	}
+	// priced, but not every model a cost-limited consumer reaches: that model
+	// is refused for it; a model entry no gateway serves allows nothing
+	extra = "apiVersion: ai.elchi.io/v1\nkind: AIGatewayConfig\nspec:\n  pricing:\n    - { model: other, inputPerMTok: 1, outputPerMTok: 1 }\n" +
+		"  consumers:\n    - { name: c2, keys: [\"" + KeyHash("sk-elchi-d") + "\"], models: [gpt-4o, gpt-4*], quota: { costPerDay: 1 } }\n"
+	m, err = LoadFiles([]File{{Name: "p.yaml", Data: []byte(validDoc)}, {Name: "k.yaml", Data: []byte(keyedGateway)}, {Name: "c.yaml", Data: []byte(extra)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = strings.Join(m.Warnings(), "\n")
+	for _, want := range []string{`consumer "c2" has a cost quota and model "gpt-4o" (provider "openai-prod") of gateway "keyed" has no price`,
+		`consumer "c2" lists model "gpt-4*", which no gateway`} {
+		if !strings.Contains(w, want) {
+			t.Errorf("missing warning %q in\n%s", want, w)
+		}
+	}
+	if strings.Contains(w, `lists model "gpt-4o"`) {
+		t.Errorf("a served model warned:\n%s", w)
+	}
 }
 
 // A set without consumers or prices keeps its version: the new fields are
