@@ -132,6 +132,11 @@ func (g *Gateway) validate() error {
 			errs = append(errs, fmt.Errorf("capture: %w", err))
 		}
 	}
+	if g.Sensitive != nil {
+		if err := g.Sensitive.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("sensitive: %w", err))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -365,6 +370,14 @@ func (m *Merged) validate() error {
 	for _, r := range m.Recipients {
 		if _, err := age.ParseX25519Recipient(r); err != nil {
 			errs = append(errs, fmt.Errorf("spec.capture.recipients: %q is not an age X25519 public key: %w", r, err))
+		}
+	}
+	if len(m.sensitiveFiles) > 1 {
+		errs = append(errs, fmt.Errorf("spec.sensitive is set in more than one file (%s): the project has one sensitive-data policy", strings.Join(m.sensitiveFiles, ", ")))
+	}
+	if m.Sensitive != nil {
+		if err := m.Sensitive.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("spec.sensitive: %w", err))
 		}
 	}
 	if len(defaults) > 1 {

@@ -87,6 +87,8 @@ type Spec struct {
 	Consumers []Consumer `yaml:"consumers" json:"consumers,omitempty"`
 	// Pricing prices models per million tokens, for cost quotas and usage.
 	Pricing []Price `yaml:"pricing" json:"pricing,omitempty"`
+	// Sensitive is the project's sensitive-data policy (one file sets it).
+	Sensitive *SensitivePolicy `yaml:"sensitive" json:"sensitive,omitempty"`
 }
 
 // CaptureSpec is the set-wide part of request capture.
@@ -209,6 +211,9 @@ type Gateway struct {
 	// RequireKey admits only consumers' virtual keys (401 otherwise) and
 	// applies their model allowlists and quotas.
 	RequireKey bool `yaml:"requireKey" json:"requireKey,omitempty"`
+	// Sensitive overrides the project's sensitive-data policy for this
+	// gateway, type by type.
+	Sensitive *SensitivePolicy `yaml:"sensitive" json:"sensitive,omitempty"`
 }
 
 // IsDefault reports whether the gateway is the catch-all for unclaimed hosts.
@@ -323,11 +328,15 @@ type Merged struct {
 	// the hash when empty, so a set without them keeps its version).
 	Consumers []Consumer `json:"consumers,omitempty"`
 	Pricing   []Price    `json:"pricing,omitempty"`
+	// Sensitive is spec.sensitive (omitted from the hash when unset).
+	Sensitive *SensitivePolicy `json:"sensitive,omitempty"`
 	// Sources are the file paths that contributed, in load order. Excluded
 	// from the hash so identical content in renamed files stays Unchanged.
 	Sources []string `json:"-"`
 	// looseFiles are sources readable beyond their owner (see Warnings).
 	looseFiles []string
+	// sensitiveFiles are the sources that set spec.sensitive (one may).
+	sensitiveFiles []string
 }
 
 // Hash returns the full content hash of the merged config.
@@ -373,6 +382,7 @@ type GatewaySummary struct {
 func (m *Merged) Warnings() []string {
 	var out []string
 	out = append(out, m.consumerWarnings()...)
+	out = append(out, m.sensitiveWarnings()...)
 	if def := m.DefaultGateway(); def != nil {
 		for _, g := range m.Gateways {
 			for _, h := range g.Hosts {

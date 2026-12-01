@@ -2,6 +2,7 @@ package aigwconfig
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestWarningsScale(t *testing.T) {
 			m.Pricing = append(m.Pricing, Price{Model: fmt.Sprintf("priced-%d", p), InputPerMTok: 1})
 		}
 		for c := 0; c < tc.cons; c++ {
-			m.Consumers = append(m.Consumers, Consumer{Name: fmt.Sprintf("c-%d", c), Keys: []string{KeyHash(fmt.Sprint(c))}, Quota: &Quota{CostPerMonth: 10}})
+			m.Consumers = append(m.Consumers, Consumer{Name: fmt.Sprintf("c-%d", c), Keys: []string{KeyHash(strconv.Itoa(c))}, Quota: &Quota{CostPerMonth: 10}})
 		}
 		start := time.Now()
 		w := m.Warnings()

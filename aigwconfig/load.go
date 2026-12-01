@@ -216,6 +216,12 @@ func merge(docs []Document, sources []string) *Merged {
 		m.Limits = append(m.Limits, docs[i].Spec.Limits...)
 		m.Consumers = append(m.Consumers, docs[i].Spec.Consumers...)
 		m.Pricing = append(m.Pricing, docs[i].Spec.Pricing...)
+		if sp := docs[i].Spec.Sensitive; sp != nil {
+			if m.Sensitive == nil {
+				m.Sensitive = sp
+			}
+			m.sensitiveFiles = append(m.sensitiveFiles, sources[i])
+		}
 		if c := docs[i].Spec.Capture; c != nil {
 			for _, r := range c.Recipients {
 				if !slices.Contains(m.Recipients, r) {

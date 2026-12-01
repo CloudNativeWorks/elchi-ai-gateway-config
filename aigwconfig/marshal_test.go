@@ -94,8 +94,8 @@ func TestMarshalDocumentRoundTrip(t *testing.T) {
 			},
 			Gateways: []Gateway{
 				{Name: "public", Hosts: []string{"llm.example.com", "*.llm.example.com"},
-					Models: []Model{{Model: "gpt-4o", Provider: "openai-prod", OwnedBy: "openai"}},
-					Limits: []Limit{{MetadataKey: "weighted", Type: LimitCEL, CEL: "output_tokens * 4u"}},
+					Models:  []Model{{Model: "gpt-4o", Provider: "openai-prod", OwnedBy: "openai"}},
+					Limits:  []Limit{{MetadataKey: "weighted", Type: LimitCEL, CEL: "output_tokens * 4u"}},
 					Capture: &GatewayCapture{Level: CaptureMetadata, SampleRate: &rate, Redact: &RedactSpec{Builtin: none}}},
 				{Name: "fallback", Models: []Model{{Model: "claude", Provider: "bedrock"}},
 					Capture: &GatewayCapture{Level: CaptureMetadata, Redact: &RedactSpec{Patterns: []string{`ACME-\d+`}}}},
