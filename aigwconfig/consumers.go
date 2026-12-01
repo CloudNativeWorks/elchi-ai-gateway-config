@@ -44,6 +44,14 @@ type Quota struct {
 	CostPerMonth float64 `yaml:"costPerMonth" json:"costPerMonth,omitempty"`
 }
 
+// Bounds of the numbers a set may hold: counts a JavaScript number carries
+// exactly (the UI edits them), and amounts whose costs stay finite.
+const (
+	MaxCount  = 1<<53 - 1
+	MaxAmount = 1e12 // a cost quota, in the price table's currency
+	MaxPrice  = 1e6  // per million tokens
+)
+
 // HasCost reports whether the quota limits spending.
 func (q *Quota) HasCost() bool { return q != nil && (q.CostPerDay > 0 || q.CostPerMonth > 0) }
 
@@ -103,6 +111,14 @@ func (c *Consumer) validate() error {
 		for name, v := range map[string]float64{"costPerDay": q.CostPerDay, "costPerMonth": q.CostPerMonth} {
 			if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 				errs = append(errs, fmt.Errorf("quota.%s must be a non-negative amount", name))
+			} else if v > MaxAmount {
+				errs = append(errs, fmt.Errorf("quota.%s must be at most %g", name, MaxAmount))
+			}
+		}
+		for name, v := range map[string]uint64{"tokensPerDay": q.TokensPerDay, "tokensPerMonth": q.TokensPerMonth,
+			"requestsPerMinute": q.RequestsPerMinute, "requestsPerDay": q.RequestsPerDay} {
+			if v > MaxCount {
+				errs = append(errs, fmt.Errorf("quota.%s must be at most %d (what a browser carries exactly)", name, MaxCount))
 			}
 		}
 	}
@@ -117,6 +133,8 @@ func (p *Price) validate() error {
 	for name, v := range map[string]float64{"inputPerMTok": p.InputPerMTok, "outputPerMTok": p.OutputPerMTok, "cachedInputPerMTok": p.CachedInputPerMTok} {
 		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			errs = append(errs, fmt.Errorf("%s must be a non-negative amount", name))
+		} else if v > MaxPrice {
+			errs = append(errs, fmt.Errorf("%s must be at most %g per million tokens", name, MaxPrice))
 		}
 	}
 	return errors.Join(errs...)
@@ -170,6 +188,24 @@ func (m *Merged) validateConsumers(providers, gateways map[string]bool) error {
 // consumerWarnings lists consumer settings that are accepted but likely wrong.
 func (m *Merged) consumerWarnings() []string {
 	var out []string
+	// an unpriced model refused to consumers with a cost quota: one warning
+	// per model, not per consumer (thousands of consumers × models were
+	// millions of lines, logged on every reload)
+	type unpriced struct{ gateway, model, provider string }
+	refused := map[unpriced][]string{}
+	priced := map[[2]string]bool{} // PriceOf scans the table: once per provider and model
+	var order []unpriced
+	grouped := func() {
+		for _, k := range order {
+			names := refused[k]
+			shown := strings.Join(names[:min(3, len(names))], ", ")
+			if len(names) > 3 {
+				shown += fmt.Sprintf(" and %d more", len(names)-3)
+			}
+			out = append(out, fmt.Sprintf("model %q (provider %q) of gateway %q has no price: %d consumer(s) with a cost quota (%s) are refused it (403)",
+				k.model, k.provider, k.gateway, len(names), shown))
+		}
+	}
 	keyed := make(map[string]bool)
 	for _, g := range m.Gateways {
 		if g.RequireKey {
@@ -205,9 +241,18 @@ func (m *Merged) consumerWarnings() []string {
 				if !c.Allows(g.Name, md.Provider, md.Model) || !c.Quota.HasCost() || len(m.Pricing) == 0 {
 					continue
 				}
-				if _, ok := m.PriceOf(md.Provider, md.Model); !ok {
-					out = append(out, fmt.Sprintf("consumer %q has a cost quota and model %q (provider %q) of gateway %q has no price: its requests for it are refused (403)",
-						c.Name, md.Model, md.Provider, g.Name))
+				pk := [2]string{md.Provider, md.Model}
+				ok, seen := priced[pk]
+				if !seen {
+					_, ok = m.PriceOf(md.Provider, md.Model)
+					priced[pk] = ok
+				}
+				if !ok {
+					k := unpriced{g.Name, md.Model, md.Provider}
+					if refused[k] == nil {
+						order = append(order, k)
+					}
+					refused[k] = append(refused[k], c.Name)
 				}
 			}
 		}
@@ -217,6 +262,7 @@ func (m *Merged) consumerWarnings() []string {
 			}
 		}
 	}
+	grouped()
 	return out
 }
 

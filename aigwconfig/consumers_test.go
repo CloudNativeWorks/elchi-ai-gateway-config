@@ -146,7 +146,7 @@ func TestConsumerWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = strings.Join(m.Warnings(), "\n")
-	for _, want := range []string{`consumer "c2" has a cost quota and model "gpt-4o" (provider "openai-prod") of gateway "keyed" has no price`,
+	for _, want := range []string{`model "gpt-4o" (provider "openai-prod") of gateway "keyed" has no price: 1 consumer(s) with a cost quota (c2) are refused it (403)`,
 		`consumer "c2" lists model "gpt-4*", which no gateway`} {
 		if !strings.Contains(w, want) {
 			t.Errorf("missing warning %q in\n%s", want, w)

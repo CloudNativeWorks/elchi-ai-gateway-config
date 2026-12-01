@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 )
 
 // Envelope constants every document must carry. Versioning the envelope lets a
@@ -372,6 +373,17 @@ type GatewaySummary struct {
 func (m *Merged) Warnings() []string {
 	var out []string
 	out = append(out, m.consumerWarnings()...)
+	if def := m.DefaultGateway(); def != nil {
+		for _, g := range m.Gateways {
+			for _, h := range g.Hosts {
+				if strings.HasPrefix(h, "*.") && !g.IsDefault() {
+					// Envoy's suffix wildcard matches any depth, the extproc's
+					// /v1/models one label (proven against v1.3.0)
+					out = append(out, fmt.Sprintf("gateway %q host %q: requests for a.b%s (two labels or more) are routed to %q, but its /v1/models lists the default gateway %q's models there", g.Name, h, h[1:], g.Name, def.Name))
+				}
+			}
+		}
+	}
 	for _, f := range m.looseFiles {
 		out = append(out, f+" is readable beyond its owner; conf.d files carry provider credentials and Envoy's user is in the elchi group — chmod 0600")
 	}
