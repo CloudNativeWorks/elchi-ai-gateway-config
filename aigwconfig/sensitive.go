@@ -196,8 +196,10 @@ func (r SensitiveRule) validate(name string) error {
 }
 
 // EffectiveSensitive is a gateway's policy: the project's, overridden by
-// the gateway's type by type (a named type's rule replaces the project's),
-// custom types by name, allow lists joined, scope and bound when set. The
+// the gateway's type by type and field by field (what a gateway's rule
+// leaves unset is the project's: overriding only the log keeps the
+// project's action), custom types by name, allow lists joined, scope and
+// bound when set. The
 // request log's old capture.redact list, when set, says which types the
 // log masks for a type whose rule does not.
 func (m *Merged) EffectiveSensitive(g *Gateway) SensitivePolicy {
@@ -209,7 +211,9 @@ func (m *Merged) EffectiveSensitive(g *Gateway) SensitivePolicy {
 		if p.Types == nil && len(o.Types) > 0 {
 			p.Types = map[string]SensitiveRule{}
 		}
-		maps.Copy(p.Types, o.Types)
+		for name, r := range o.Types {
+			p.Types[name] = overrideRule(p.Types[name], r)
+		}
 		for _, c := range o.Custom {
 			if i := slices.IndexFunc(p.Custom, func(x CustomSensitive) bool { return x.Name == c.Name }); i >= 0 {
 				p.Custom[i] = c
@@ -235,6 +239,23 @@ func (m *Merged) EffectiveSensitive(g *Gateway) SensitivePolicy {
 		legacyRedact(&p, g.Capture.Redact)
 	}
 	return p
+}
+
+// overrideRule: base with each field o sets.
+func overrideRule(base, o SensitiveRule) SensitiveRule {
+	if o.Action != "" {
+		base.Action = o.Action
+	}
+	if o.MinLikelihood != "" {
+		base.MinLikelihood = o.MinLikelihood
+	}
+	if o.MinCount != 0 {
+		base.MinCount = o.MinCount
+	}
+	if o.LogMask != nil {
+		base.LogMask = o.LogMask
+	}
+	return base
 }
 
 func clonePolicy(p SensitivePolicy) SensitivePolicy {
