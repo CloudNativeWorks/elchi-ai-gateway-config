@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.26.x"
+  GO_VERSION: "1.27.4"
 
 jobs:
   build-test:
@@ -36,7 +36,7 @@ jobs:
           check-latest: true
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.12.2
+          version: v2.14.0
 
   vuln:
     runs-on: ubuntu-latest

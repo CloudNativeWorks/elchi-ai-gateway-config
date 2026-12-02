@@ -378,7 +378,10 @@ func (m *Merged) validate() error {
 		errs = append(errs, errors.New("a gateway captures full content but spec.capture.recipients is empty: content is only ever stored encrypted to the project's public key"))
 	}
 	for _, r := range m.Recipients {
-		if _, err := age.ParseX25519Recipient(r); err != nil {
+		// X25519 recipients (age1…): what the backend's request-log keys are;
+		// age 1.4 deprecates them for post-quantum hybrid keys — a key change
+		// of its own, not this dependency update
+		if _, err := age.ParseX25519Recipient(r); err != nil { //nolint:staticcheck // see above
 			errs = append(errs, fmt.Errorf("spec.capture.recipients: %q is not an age X25519 public key: %w", r, err))
 		}
 	}

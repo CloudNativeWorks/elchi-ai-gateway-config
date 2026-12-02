@@ -443,7 +443,7 @@ func TestCaptureValidationAndDefaults(t *testing.T) {
 }
 
 func TestFullCaptureNeedsRecipients(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // the request log's keys are X25519 (validate.go)
 	if err != nil {
 		t.Fatal(err)
 	}
