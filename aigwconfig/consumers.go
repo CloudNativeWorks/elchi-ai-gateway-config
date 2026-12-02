@@ -242,6 +242,25 @@ func (m *Merged) consumerWarnings() []string {
 			}
 			for _, md := range g.Models {
 				served[md.Model] = true
+				// a pooled model needs every provider allowed (a retry may
+				// go to any): one the consumer may not use refuses it
+				if cands := md.Candidates(); len(c.Providers) > 0 && len(cands) > 1 &&
+					(len(c.Models) == 0 || slices.Contains(c.Models, md.Model)) {
+					var some bool
+					var missing []string
+					for _, e := range cands {
+						if slices.Contains(c.Providers, e.Provider) {
+							some = true
+						} else if !slices.Contains(missing, e.Provider) {
+							missing = append(missing, e.Provider)
+						}
+					}
+					if some {
+						for _, p := range missing {
+							out = append(out, fmt.Sprintf("consumer %q may not use provider %q of model %q (gateway %q): every provider of the model must be allowed, so the model is refused for it (403 model_not_allowed)", c.Name, p, md.Model, g.Name))
+						}
+					}
+				}
 				if !c.Quota.HasCost() || len(m.Pricing) == 0 {
 					continue
 				}

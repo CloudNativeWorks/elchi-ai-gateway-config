@@ -10,7 +10,9 @@ import (
 // ModelProvider is one provider of a model served by several: the requests
 // of a priority level are split by the weights of its providers; a provider
 // failing a request (connect failure, 5xx, 429 — the gateway's failover)
-// hands it to the next level. Model is the model's name at this provider
+// hands it to another provider of its level, then to the next level. A
+// level takes requests only while the one above has no healthy provider,
+// or on a retry. Model is the model's name at this provider
 // (the client's name when empty).
 type ModelProvider struct {
 	Provider string `yaml:"provider" json:"provider"`
@@ -23,14 +25,18 @@ type ModelProvider struct {
 
 // Failover is how a gateway's models with several providers retry: on
 // which failures (connect-failure, 5xx, 429), how often, how long an
-// attempt may stall before its first byte, and how long a provider failing
-// in a row is left out.
+// attempt may stay silent, and how long a provider failing in a row (5xx,
+// gateway errors — not 429) is left out.
 type Failover struct {
 	RetryOn []string `yaml:"retryOn" json:"retryOn,omitempty"`
-	// NumRetries: 0 is one retry per other candidate (at most 5).
+	// NumRetries: 0 is one retry per other candidate (at most 5; none for a
+	// model of one candidate).
 	NumRetries int `yaml:"numRetries" json:"numRetries,omitempty"`
-	// PerTryIdleTimeout ends an attempt that sent nothing for this long (a
-	// Go duration, 1s–10m); empty: the route's idle timeout.
+	// PerTryIdleTimeout ends an attempt silent for this long (a Go
+	// duration, 1s–10m) — before its first byte, when another provider is
+	// tried, and also mid-answer: a streamed answer pausing this long is
+	// cut, with no retry once it started. Set it above the longest pause
+	// of a model's stream. Empty: the route's idle timeout.
 	PerTryIdleTimeout string `yaml:"perTryIdleTimeout" json:"perTryIdleTimeout,omitempty"`
 	// Outlier: nil is the default (3 errors in a row, 30s out); an empty
 	// one ({}) turns it off.
@@ -159,7 +165,9 @@ func (f Failover) RetriesFor(m Model) int {
 	if f.NumRetries > 0 {
 		return f.NumRetries
 	}
-	return min(max(len(m.Candidates())-1, 1), maxRetries)
+	// one candidate: a retry could only go back to it (a provider already
+	// rate-limiting would get the request twice)
+	return min(len(m.Candidates())-1, maxRetries)
 }
 
 // validateProviders checks a model's provider list.
