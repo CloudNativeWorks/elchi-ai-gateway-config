@@ -43,6 +43,9 @@ const (
 	ProviderGCPVertexAI  ProviderType = "gcp-vertexai"
 	ProviderGCPAnthropic ProviderType = "gcp-anthropic"
 	ProviderCohere       ProviderType = "cohere"
+	// ProviderTypeSafe is TypeSafe's SystemOne API: served only on the
+	// extproc's /typesafe/v1/systemone endpoint (no streaming).
+	ProviderTypeSafe ProviderType = "typesafe"
 )
 
 // LimitType enumerates the request-cost calculation kinds, passed through to
@@ -248,6 +251,49 @@ type Provider struct {
 	Credentials       Credentials `yaml:"credentials" json:"credentials"`
 	// Headers optionally mutates request headers toward this provider.
 	Headers *HeaderMutation `yaml:"headers" json:"headers,omitempty"`
+	// CredentialOverride lets a client bring its own key for this provider
+	// (header x-elchi-provider-key; Envoy moves it into dynamic metadata and
+	// removes the header). Without one the configured credential is used.
+	CredentialOverride *CredentialOverride `yaml:"credentialOverride" json:"credentialOverride,omitempty"`
+	// Body mutates the translated request body toward this provider.
+	Body *BodyMutation `yaml:"body" json:"body,omitempty"`
+	// AnthropicBeta filters the anthropic-beta header values sent to an
+	// aws-anthropic or gcp-anthropic provider.
+	AnthropicBeta *AnthropicBetaFilter `yaml:"anthropicBeta" json:"anthropicBeta,omitempty"`
+}
+
+// CredentialOverride turns a client's own provider key on for a provider.
+type CredentialOverride struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
+// BodyMutation sets and removes top-level or nested (dot-path) JSON fields of
+// the request body the extproc sends upstream; removes run first. A set
+// value is a JSON value: a string is written quoted ("flex").
+type BodyMutation struct {
+	Set    []BodyField `yaml:"set" json:"set,omitempty"`
+	Remove []string    `yaml:"remove" json:"remove,omitempty"`
+}
+
+// BodyField is one body field to set.
+type BodyField struct {
+	Path  string `yaml:"path" json:"path"`
+	Value string `yaml:"value" json:"value"`
+}
+
+// AnthropicBetaMode is how AnthropicBetaFilter.Values is read.
+type AnthropicBetaMode string
+
+const (
+	AnthropicBetaAllow AnthropicBetaMode = "allow"
+	AnthropicBetaDeny  AnthropicBetaMode = "deny"
+)
+
+// AnthropicBetaFilter keeps (allow) or drops (deny) the listed
+// anthropic-beta values; exact, case-sensitive match.
+type AnthropicBetaFilter struct {
+	Mode   AnthropicBetaMode `yaml:"mode" json:"mode"`
+	Values []string          `yaml:"values" json:"values"`
 }
 
 // Credentials holds exactly one variant matching the provider type
@@ -265,6 +311,19 @@ type Credentials struct {
 	AWS *AWSCredentials `yaml:"aws" json:"aws,omitempty"`
 	// GCP credentials for gcp-vertexai / gcp-anthropic.
 	GCP *GCPCredentials `yaml:"gcp" json:"gcp,omitempty"`
+	// AzureEntra is the Microsoft Entra ID identity of an azure-openai
+	// provider, instead of apiKey: the gateway gets and refreshes the token.
+	AzureEntra *AzureEntraCredentials `yaml:"azureEntra" json:"azureEntra,omitempty"`
+}
+
+// AzureEntraCredentials is an Entra ID application (tenantId, clientId,
+// clientSecret) or the VM's managed identity (managedIdentity; clientId names
+// a user-assigned one).
+type AzureEntraCredentials struct {
+	TenantID        string `yaml:"tenantId" json:"tenantId,omitempty"`
+	ClientID        string `yaml:"clientId" json:"clientId,omitempty"`
+	ClientSecret    string `yaml:"clientSecret" json:"clientSecret,omitempty"`
+	ManagedIdentity bool   `yaml:"managedIdentity" json:"managedIdentity,omitempty"`
 }
 
 // AWSCredentials mirrors filterapi AWSAuth: the literal contents of an AWS
@@ -408,6 +467,9 @@ func (m *Merged) Warnings() []string {
 		if p.Type == ProviderAnthropic {
 			out = append(out, fmt.Sprintf("provider %q (anthropic) serves only the native Anthropic Messages API (/anthropic/v1/messages, or /v1/messages with --endpoint-prefixes anthropic:/); OpenAI-format chat clients reach Claude through aws-anthropic or gcp-anthropic providers", p.Name))
 		}
+		if p.Type == ProviderTypeSafe {
+			out = append(out, fmt.Sprintf("provider %q (typesafe) serves only the TypeSafe SystemOne API at /typesafe/v1/systemone, without streaming", p.Name))
+		}
 		if p.Credentials.GCP != nil && p.Credentials.GCP.AccessToken != "" {
 			out = append(out, fmt.Sprintf("provider %q: a static GCP access token expires (typically within 1h) and is never refreshed; omit accessToken to use the VM's auto-refreshed Application Default Credentials", p.Name))
 		}
@@ -434,7 +496,7 @@ func (m *Merged) Summaries() []GatewaySummary {
 
 // LogValue redacts every secret-bearing field.
 func (c Credentials) LogValue() slog.Value {
-	attrs := make([]slog.Attr, 0, 3)
+	attrs := make([]slog.Attr, 0, 4)
 	if c.APIKey != "" {
 		attrs = append(attrs, slog.String("apiKey", "[REDACTED]"))
 	}
@@ -443,6 +505,13 @@ func (c Credentials) LogValue() slog.Value {
 	}
 	if c.GCP != nil {
 		attrs = append(attrs, slog.String("gcp", fmt.Sprintf("[REDACTED region=%s project=%s]", c.GCP.Region, c.GCP.ProjectName)))
+	}
+	if e := c.AzureEntra; e != nil {
+		if e.ManagedIdentity {
+			attrs = append(attrs, slog.String("azureEntra", "managedIdentity clientId="+e.ClientID))
+		} else {
+			attrs = append(attrs, slog.String("azureEntra", fmt.Sprintf("[REDACTED tenant=%s client=%s]", e.TenantID, e.ClientID)))
+		}
 	}
 	return slog.GroupValue(attrs...)
 }

@@ -23,7 +23,7 @@ var hostLabelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // credentialKind maps a provider type to the credential variant it requires.
 func credentialKind(t ProviderType) string {
 	switch t {
-	case ProviderOpenAI, ProviderAnthropic, ProviderAzureOpenAI, ProviderCohere:
+	case ProviderOpenAI, ProviderAnthropic, ProviderAzureOpenAI, ProviderCohere, ProviderTypeSafe:
 		return "apiKey"
 	case ProviderAWSBedrock, ProviderAWSAnthropic, ProviderAWSOpenAI:
 		return "aws"
@@ -285,8 +285,20 @@ func (p *Provider) validate() error {
 	// it would only surface as a provider-side 401 at request time.
 	switch kind {
 	case "apiKey":
-		if p.Credentials.APIKey == "" {
-			errs = append(errs, fmt.Errorf("credentials.apiKey is required for type %q", p.Type))
+		switch {
+		case p.Type == ProviderAzureOpenAI && p.Credentials.AzureEntra != nil:
+			if p.Credentials.APIKey != "" {
+				errs = append(errs, errors.New("credentials: only one of apiKey and azureEntra"))
+			}
+			if err := p.Credentials.AzureEntra.validate(); err != nil {
+				errs = append(errs, fmt.Errorf("credentials.azureEntra: %w", err))
+			}
+		case p.Credentials.APIKey == "":
+			if p.Type == ProviderAzureOpenAI {
+				errs = append(errs, errors.New("credentials.apiKey or credentials.azureEntra is required for type \"azure-openai\""))
+			} else {
+				errs = append(errs, fmt.Errorf("credentials.apiKey is required for type %q", p.Type))
+			}
 		}
 		if p.Credentials.AWS != nil || p.Credentials.GCP != nil {
 			errs = append(errs, fmt.Errorf("type %q takes only credentials.apiKey", p.Type))
@@ -311,6 +323,11 @@ func (p *Provider) validate() error {
 		}
 	}
 
+	if p.Credentials.AzureEntra != nil && p.Type != ProviderAzureOpenAI {
+		errs = append(errs, fmt.Errorf("credentials.azureEntra is only for type %q", ProviderAzureOpenAI))
+	}
+	errs = append(errs, p.validateFeatures()...)
+
 	if p.Headers != nil {
 		for i, h := range p.Headers.Set {
 			if h.Name == "" {
@@ -329,6 +346,7 @@ func (m *Merged) validate() error {
 	var errs []error
 
 	providers := make(map[string]bool, len(m.Providers))
+	byoKey := make(map[string]bool)
 	for _, p := range m.Providers {
 		if p.Name == "" {
 			continue // reported by the per-document pass
@@ -337,6 +355,9 @@ func (m *Merged) validate() error {
 			errs = append(errs, fmt.Errorf("provider %q is declared more than once", p.Name))
 		}
 		providers[p.Name] = true
+		if p.CredentialOverride != nil && p.CredentialOverride.Enabled {
+			byoKey[p.Name] = true
+		}
 	}
 
 	gateways := make(map[string]bool, len(m.Gateways))
@@ -361,9 +382,19 @@ func (m *Merged) validate() error {
 			}
 		}
 		for _, md := range g.Models {
-			for _, p := range md.ProviderNames() {
+			names := md.ProviderNames()
+			for _, p := range names {
 				if !providers[p] {
 					errs = append(errs, fmt.Errorf("gateway %q: model %q references unknown provider %q", g.Name, md.Model, p))
+				}
+			}
+			// a retry or a weighted pick would take a client's key for one
+			// provider to another
+			if len(names) > 1 {
+				for _, p := range names {
+					if byoKey[p] {
+						errs = append(errs, fmt.Errorf("gateway %q: model %q is served by several providers, so provider %q cannot take a client's own key (credentialOverride)", g.Name, md.Model, p))
+					}
 				}
 			}
 		}
