@@ -1,6 +1,7 @@
 package aigwconfig
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -174,7 +175,7 @@ func (f Failover) RetriesFor(m Model) int {
 func (m Model) validateProviders() []error {
 	var errs []error
 	if m.Provider != "" && len(m.Providers) > 0 {
-		return []error{fmt.Errorf("give provider or providers, not both")}
+		return []error{errors.New("give provider or providers, not both")}
 	}
 	if len(m.Providers) > maxModelProviders {
 		errs = append(errs, fmt.Errorf("at most %d providers", maxModelProviders))
@@ -202,7 +203,7 @@ func (m Model) validateProviders() []error {
 		}
 	}
 	if len(m.Providers) > 0 && !primary {
-		errs = append(errs, fmt.Errorf("one provider at least must be at priority 0 (the primary)"))
+		errs = append(errs, errors.New("one provider at least must be at priority 0 (the primary)"))
 	}
 	return errs
 }
@@ -228,7 +229,7 @@ func (f *Failover) validate() []error {
 			errs = append(errs, fmt.Errorf("outlier.consecutiveErrors %d: 1 to 100 (0 turns it off)", o.ConsecutiveErrors))
 		}
 		if o.Ejection == "" {
-			errs = append(errs, fmt.Errorf("outlier.ejection is required (e.g. 30s)"))
+			errs = append(errs, errors.New("outlier.ejection is required (e.g. 30s)"))
 		} else if err := durationIn(o.Ejection, time.Second, time.Hour); err != nil {
 			errs = append(errs, fmt.Errorf("outlier.ejection: %w", err))
 		}
