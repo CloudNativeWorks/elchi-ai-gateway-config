@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 )
 
 // Envelope constants every document must carry. Versioning the envelope lets a
@@ -201,8 +200,10 @@ func (g *Gateway) EffectiveCapture() CapturePolicy {
 type Gateway struct {
 	Name string `yaml:"name" json:"name"`
 	// Hosts select this gateway: exact names or a single leading wildcard
-	// ("*.example.com"). Empty, or exactly ["*"], marks the default gateway
-	// that serves hosts no other gateway claims; at most one may exist.
+	// ("*.example.com"), each claimed by one gateway only. A host reaches the
+	// gateway only on the listeners it is bound to; a listener may also name
+	// one of its gateways its default, serving hosts no gateway of that
+	// listener claims. Empty: reachable only as some listener's default.
 	Hosts  []string `yaml:"hosts" json:"hosts,omitempty"`
 	Models []Model  `yaml:"models" json:"models"`
 	// Limits apply only to this gateway (filterapi llmRequestCosts with
@@ -220,11 +221,6 @@ type Gateway struct {
 	// Failover: how its models with several providers retry (defaults:
 	// EffectiveFailover).
 	Failover *Failover `yaml:"failover" json:"failover,omitempty"`
-}
-
-// IsDefault reports whether the gateway is the catch-all for unclaimed hosts.
-func (g *Gateway) IsDefault() bool {
-	return len(g.Hosts) == 0 || (len(g.Hosts) == 1 && g.Hosts[0] == "*")
 }
 
 // Metadata labels a document for logs/configz; it has no runtime effect.
@@ -421,22 +417,10 @@ func (m *Merged) ShortVersion() string {
 	return m.Hash()[:12]
 }
 
-// DefaultGateway returns the catch-all gateway, or nil when every gateway is
-// host-scoped. Validation guarantees there is at most one.
-func (m *Merged) DefaultGateway() *Gateway {
-	for i := range m.Gateways {
-		if m.Gateways[i].IsDefault() {
-			return &m.Gateways[i]
-		}
-	}
-	return nil
-}
-
 // GatewaySummary is the credential-free view of one gateway (for configz).
 type GatewaySummary struct {
 	Name    string       `json:"name"`
 	Hosts   []string     `json:"hosts,omitempty"`
-	Default bool         `json:"default"`
 	Models  []string     `json:"models"`
 	Limits  []string     `json:"limits,omitempty"`
 	Capture CaptureLevel `json:"capture"`
@@ -448,17 +432,6 @@ func (m *Merged) Warnings() []string {
 	var out []string
 	out = append(out, m.consumerWarnings()...)
 	out = append(out, m.sensitiveWarnings()...)
-	if def := m.DefaultGateway(); def != nil {
-		for _, g := range m.Gateways {
-			for _, h := range g.Hosts {
-				if strings.HasPrefix(h, "*.") && !g.IsDefault() {
-					// Envoy's suffix wildcard matches any depth, the extproc's
-					// /v1/models one label (proven against v1.3.0)
-					out = append(out, fmt.Sprintf("gateway %q host %q: requests for a.b%s (two labels or more) are routed to %q, but its /v1/models lists the default gateway %q's models there", g.Name, h, h[1:], g.Name, def.Name))
-				}
-			}
-		}
-	}
 	out = append(out, m.mixedAPIWarnings()...)
 	for _, f := range m.looseFiles {
 		out = append(out, f+" is readable beyond its owner; conf.d files carry provider credentials and Envoy's user is in the elchi group — chmod 0600")
@@ -481,7 +454,7 @@ func (m *Merged) Warnings() []string {
 func (m *Merged) Summaries() []GatewaySummary {
 	out := make([]GatewaySummary, 0, len(m.Gateways))
 	for _, g := range m.Gateways {
-		s := GatewaySummary{Name: g.Name, Hosts: append([]string(nil), g.Hosts...), Default: g.IsDefault(),
+		s := GatewaySummary{Name: g.Name, Hosts: append([]string(nil), g.Hosts...),
 			Models: make([]string, 0, len(g.Models)), Capture: g.EffectiveCapture().Level}
 		for _, md := range g.Models {
 			s.Models = append(s.Models, md.Model)

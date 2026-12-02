@@ -32,10 +32,16 @@ merged, err := aigwconfig.LoadFiles([]aigwconfig.File{{Name: "00-providers.yaml"
 
 - **Providers:** names, types and the credential shape for each type.
 - **Gateways:**
-  - host syntax (exact names or one leading `*.` label);
+  - host syntax (exact names or one leading `*.` label; `"*"` is not a host);
   - a host belongs to exactly one gateway across the whole set;
-  - at most one default gateway;
   - every model's provider exists.
+
+  A gateway with no hosts is valid: it is served only as a listener's default
+  gateway. Which gateways a listener serves, and its default, are elchi's
+  listener settings, not part of this schema.
+- **Model lists:** `Merged.ModelLists(gateway)` gives a gateway's
+  `/v1/models` and `/anthropic/v1/models` answers in the extproc's own
+  format; elchi has Envoy answer them per gateway.
 - **Limits:** CEL cost expressions are compiled in the same environment the
   upstream extproc uses. Integer results must be `uint`, for example
   `output_tokens * 4u`.

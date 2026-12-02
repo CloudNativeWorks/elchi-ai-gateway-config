@@ -95,10 +95,6 @@ func (g *Gateway) validate() error {
 	seenHost := make(map[string]bool, len(g.Hosts))
 	for i, h := range g.Hosts {
 		n := strings.ToLower(h)
-		if n == "*" && len(g.Hosts) > 1 {
-			errs = append(errs, fmt.Errorf("hosts[%d]: \"*\" marks the default gateway and must be the only host", i))
-			continue
-		}
 		if err := validateHost(n); err != nil {
 			errs = append(errs, fmt.Errorf("hosts[%d] %q: %w", i, h, err))
 			continue
@@ -202,13 +198,13 @@ func checkAWSCredentialFile(f string) error {
 	return nil
 }
 
-// validateHost checks one lower-cased gateway host: "*", an exact DNS name,
-// or a single leading wildcard ("*.example.com"). Ports, userinfo, paths and
+// validateHost checks one lower-cased gateway host: an exact DNS name or a
+// single leading wildcard ("*.example.com"). Ports, userinfo, paths and
 // a trailing dot are rejected: the extproc and Envoy both match on the bare
 // host, so anything else could never match and is an input error.
 func validateHost(h string) error {
 	if h == "*" {
-		return nil
+		return errors.New(`"*" is not a host: a listener's default gateway serves the hosts its gateways do not claim (leave hosts empty for a gateway served only as a default)`)
 	}
 	if h == "" {
 		return errors.New("must not be empty")
@@ -339,8 +335,8 @@ func (p *Provider) validate() error {
 }
 
 // validate checks the merged whole: provider/gateway name uniqueness, host
-// uniqueness across every gateway (a host selects exactly one gateway), at
-// most one default gateway, model→provider references, and spec-level limit
+// uniqueness across every gateway (a host selects exactly one gateway),
+// model→provider references, and spec-level limit
 // key uniqueness across documents.
 func (m *Merged) validate() error {
 	var errs []error
@@ -362,7 +358,6 @@ func (m *Merged) validate() error {
 
 	gateways := make(map[string]bool, len(m.Gateways))
 	hostOwner := make(map[string]string)
-	var defaults []string
 	for _, g := range m.Gateways {
 		if g.Name != "" {
 			if gateways[g.Name] {
@@ -370,16 +365,12 @@ func (m *Merged) validate() error {
 			}
 			gateways[g.Name] = true
 		}
-		if g.IsDefault() {
-			defaults = append(defaults, g.Name)
-		} else {
-			for _, h := range g.Hosts {
-				if prev, ok := hostOwner[h]; ok && prev != g.Name {
-					errs = append(errs, fmt.Errorf("host %q is claimed by both gateway %q and gateway %q", h, prev, g.Name))
-					continue
-				}
-				hostOwner[h] = g.Name
+		for _, h := range g.Hosts {
+			if prev, ok := hostOwner[h]; ok && prev != g.Name {
+				errs = append(errs, fmt.Errorf("host %q is claimed by both gateway %q and gateway %q", h, prev, g.Name))
+				continue
 			}
+			hostOwner[h] = g.Name
 		}
 		for _, md := range g.Models {
 			names := md.ProviderNames()
@@ -423,9 +414,6 @@ func (m *Merged) validate() error {
 		if err := m.Sensitive.validate(); err != nil {
 			errs = append(errs, fmt.Errorf("spec.sensitive: %w", err))
 		}
-	}
-	if len(defaults) > 1 {
-		errs = append(errs, fmt.Errorf("at most one default gateway (no hosts, or hosts: [\"*\"]) is allowed, found %d: %s", len(defaults), strings.Join(defaults, ", ")))
 	}
 
 	keys := make(map[string]bool, len(m.Limits))

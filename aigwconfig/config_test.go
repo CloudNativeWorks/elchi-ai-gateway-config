@@ -71,8 +71,8 @@ func TestLoadValid(t *testing.T) {
 	if len(sum) != 1 || sum[0].Name != "public" || len(sum[0].Models) != 1 || sum[0].Models[0] != "gpt-4o" {
 		t.Fatalf("summaries = %+v", sum)
 	}
-	if sum[0].Hosts[0] != "llm.example.com" || sum[0].Default {
-		t.Fatalf("hosts must be lower-cased and host-scoped: %+v", sum[0])
+	if sum[0].Hosts[0] != "llm.example.com" {
+		t.Fatalf("hosts must be lower-cased: %+v", sum[0])
 	}
 	if len(m.Sources) != 1 || filepath.Base(m.Sources[0]) != "gw.yaml" {
 		t.Fatalf("sources = %v", m.Sources)
@@ -177,7 +177,7 @@ spec:
 		"00-providers.yaml": providers,
 		"public.yaml":       gatewayDoc("public", "[llm.example.com, \"*.llm.example.com\"]", "gpt-4o", "openai"),
 		"internal.yaml":     gatewayDoc("internal", "[ai.corp.local]", "gpt-4o", "openai"),
-		"fallback.yaml":     gatewayDoc("fallback", "[\"*\"]", "gpt-4o-mini", "openai"),
+		"fallback.yaml":     gatewayDoc("fallback", "[]", "gpt-4o-mini", "openai"),
 	})
 	m, err := Load(dir)
 	if err != nil {
@@ -186,8 +186,10 @@ spec:
 	if len(m.Gateways) != 3 {
 		t.Fatalf("gateways = %d", len(m.Gateways))
 	}
-	if d := m.DefaultGateway(); d == nil || d.Name != "fallback" {
-		t.Fatalf("default gateway = %+v", d)
+	// a gateway with no hosts is reachable only as a listener's default
+	// gateway (elchi binds gateways to listeners; 2026-12-02)
+	if g := m.Gateways[0]; g.Name != "fallback" || len(g.Hosts) != 0 {
+		t.Fatalf("gateways[0] = %+v", g)
 	}
 }
 
@@ -210,10 +212,10 @@ spec:
 			gatewayDoc("a", "[llm.example.com]", "m", "openai"),
 			gatewayDoc("b", "[LLM.Example.com]", "m", "openai"),
 			`host "llm.example.com" is claimed by both gateway "a" and gateway "b"`},
-		{"two defaults (empty hosts and star)",
+		{"star is not a host: a listener names its default gateway",
 			gatewayDoc("a", "[]", "m", "openai"),
 			gatewayDoc("b", "[\"*\"]", "m", "openai"),
-			"at most one default gateway"},
+			`"*" is not a host`},
 		{"duplicate gateway name",
 			gatewayDoc("a", "[x.example.com]", "m", "openai"),
 			gatewayDoc("a", "[y.example.com]", "m", "openai"),
@@ -244,14 +246,14 @@ func TestGatewayValidation(t *testing.T) {
 	}{
 		{"valid exact", func(*Gateway) {}, ""},
 		{"valid wildcard", func(g *Gateway) { g.Hosts = []string{"*.example.com"} }, ""},
-		{"valid default star", func(g *Gateway) { g.Hosts = []string{"*"} }, ""},
-		{"valid default empty", func(g *Gateway) { g.Hosts = nil }, ""},
+		{"star is not a host", func(g *Gateway) { g.Hosts = []string{"*"} }, `"*" is not a host`},
+		{"no hosts (a listener's default only)", func(g *Gateway) { g.Hosts = nil }, ""},
 		{"no models is allowed", func(g *Gateway) { g.Models = nil }, ""},
 		{"bad name", func(g *Gateway) { g.Name = "Public GW" }, "DNS-label"},
 		{"port", func(g *Gateway) { g.Hosts = []string{"llm.example.com:8443"} }, "bare host name"},
 		{"trailing dot", func(g *Gateway) { g.Hosts = []string{"llm.example.com."} }, "end with a dot"},
 		{"inner wildcard", func(g *Gateway) { g.Hosts = []string{"api.*.example.com"} }, "not a valid DNS label"},
-		{"star mixed", func(g *Gateway) { g.Hosts = []string{"*", "llm.example.com"} }, "must be the only host"},
+		{"star mixed", func(g *Gateway) { g.Hosts = []string{"*", "llm.example.com"} }, `"*" is not a host`},
 		{"duplicate host", func(g *Gateway) { g.Hosts = []string{"a.example.com", "A.example.com"} }, "listed more than once"},
 		{"duplicate model", func(g *Gateway) { g.Models = append(g.Models, Model{Model: "m", Provider: "q"}) }, `model "m" is declared more than once`},
 		{"model needs provider", func(g *Gateway) { g.Models[0].Provider = "" }, "provider is required"},

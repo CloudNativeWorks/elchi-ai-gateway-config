@@ -53,18 +53,19 @@ func TestKeyedGatewayNobodyCanUseWarns(t *testing.T) {
 	}
 }
 
-// A wildcard host beside a default gateway: Envoy routes a.b.example.com to
-// the wildcard gateway, the extproc's /v1/models answers it with the default
-// gateway's list (review 3, proven against v1.3.0).
-func TestWildcardBesideDefaultWarns(t *testing.T) {
+// Several gateways without hosts load: each is served only as some
+// listener's default gateway, which elchi-backend validates per listener
+// (2026-12-02: the default gateway is a listener's choice).
+func TestSeveralHostlessGatewaysLoad(t *testing.T) {
 	doc := "apiVersion: ai.elchi.io/v1\nkind: AIGatewayConfig\nspec:\n  gateways:\n" +
 		"    - { name: wild, hosts: [\"*.example.com\"], models: [{ model: a, provider: openai-prod }] }\n" +
-		"    - { name: fallback, models: [{ model: b, provider: openai-prod }] }\n"
+		"    - { name: inside, models: [{ model: b, provider: openai-prod }] }\n" +
+		"    - { name: outside, models: [{ model: c, provider: openai-prod }] }\n"
 	m, err := LoadFiles([]File{{Name: "p.yaml", Data: []byte(validDoc)}, {Name: "g.yaml", Data: []byte(doc)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := strings.Join(m.Warnings(), "\n"); !strings.Contains(w, `gateway "wild" host "*.example.com"`) || !strings.Contains(w, `"fallback"`) {
-		t.Fatalf("no warning in\n%s", w)
+	if w := strings.Join(m.Warnings(), "\n"); strings.Contains(w, "default gateway") {
+		t.Fatalf("a default-gateway warning is left:\n%s", w)
 	}
 }
