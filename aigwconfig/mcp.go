@@ -81,6 +81,10 @@ type MCPServer struct {
 	Name string `yaml:"name" json:"name"`
 	// PersonalToken: off (default), optional or required.
 	PersonalToken MCPTokenMode `yaml:"personalToken" json:"personalToken,omitempty"`
+	// PersonalTokenHeader is the header a user's own token (sent in
+	// x-elchi-mcp-token) reaches the server in, as it was sent: Authorization
+	// by default, or the server's own (X-API-Key). Only with personalToken.
+	PersonalTokenHeader string `yaml:"personalTokenHeader" json:"personalTokenHeader,omitempty"`
 	// Tools narrows the tools the server exposes, to everyone.
 	Tools *MCPToolSelector `yaml:"tools" json:"tools,omitempty"`
 }
@@ -91,6 +95,37 @@ func (s *MCPServer) EffectivePersonalToken() MCPTokenMode {
 		return MCPTokenOff
 	}
 	return s.PersonalToken
+}
+
+// EffectivePersonalTokenHeader is PersonalTokenHeader with its default,
+// lower-cased.
+func (s *MCPServer) EffectivePersonalTokenHeader() string {
+	if s.PersonalTokenHeader == "" {
+		return "authorization"
+	}
+	return strings.ToLower(s.PersonalTokenHeader)
+}
+
+// mcpHeaderRe is an HTTP header name (RFC 9110 token).
+var mcpHeaderRe = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,64}$`)
+
+// reservedHeader: headers a user's token may not be written to — the
+// connection's and the message's own, the MCP session's, and the ones the
+// gateway, the extproc and Envoy set and route by.
+func reservedHeader(h string) bool {
+	h = strings.ToLower(h)
+	switch h {
+	case "host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade",
+		"content-length", "content-type", "content-encoding", "accept", "accept-encoding", "expect",
+		"mcp-session-id", "mcp-protocol-version", "last-event-id", "cookie", "forwarded":
+		return true
+	}
+	for _, p := range []string{"x-elchi-", "x-ai-eg-", "x-envoy-", "x-forwarded-", "proxy-"} {
+		if strings.HasPrefix(h, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // MCPToolSelector is the upstream tool selector: an exclude wins; with an
@@ -199,6 +234,16 @@ func (s *MCPServer) validate() error {
 	case "", MCPTokenOff, MCPTokenOptional, MCPTokenRequired:
 	default:
 		errs = append(errs, fmt.Errorf("personalToken %q must be off, optional or required", s.PersonalToken))
+	}
+	if h := s.PersonalTokenHeader; h != "" {
+		switch {
+		case s.EffectivePersonalToken() == MCPTokenOff:
+			errs = append(errs, errors.New("personalTokenHeader is set but the server takes no personal tokens (personalToken: optional or required)"))
+		case !mcpHeaderRe.MatchString(h):
+			errs = append(errs, fmt.Errorf("personalTokenHeader %q is not a header name", h))
+		case reservedHeader(h):
+			errs = append(errs, fmt.Errorf("personalTokenHeader %q is a header the connection, the MCP session or the gateway sets", h))
+		}
 	}
 	if t := s.Tools; t != nil {
 		if len(t.Include) > 0 && len(t.IncludeRegex) > 0 {
