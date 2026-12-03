@@ -184,7 +184,7 @@ func TestMCPValidation(t *testing.T) {
 		{"consumer server twice", []string{"{ server: jira }", "{ server: github }"}, `mcp[1]: server "github" is listed more than once`},
 		{"consumer tool name", []string{"tools: [echo]", "tools: ['a b']"}, `mcp[0].tools[0] "a b"`},
 		{"no seed", []string{"sessionSeed: 0123456789abcdef0123456789abcdef", "sessionSeed: \"\""}, "spec.mcp.sessionSeed is required"},
-		{"short seed", []string{"sessionSeed: 0123456789abcdef0123456789abcdef", "sessionSeed: short"}, "at least 32 characters"},
+		{"short seed", []string{"sessionSeed: 0123456789abcdef0123456789abcdef", "sessionSeed: short"}, "at least 32 printable"},
 		{"mcp quota bound", []string{"mcpCallsPerDay: 1000", "mcpCallsPerDay: 9007199254740992"}, "quota.mcpCallsPerDay must be at most"},
 	}
 	for _, tc := range cases {
@@ -208,7 +208,7 @@ func TestMCPWarnings(t *testing.T) {
 		replace []string
 		want    string
 	}{
-		{"server nobody may use", []string{"        - { server: jira }\n", ""}, `MCP server "jira" of gateway "agents": no enabled consumer may use it`},
+		{"server nobody may use", []string{"        - { server: jira }\n", ""}, `MCP server "jira" of gateway "agents": no enabled consumer is granted it`},
 		{"consumer server on no gateway it may use", []string{"servers: [github, jira]", "servers: [github]"}, `consumer "team-d" may use MCP server "jira", which no gateway it may use serves`},
 		{"tool the server hides", []string{"tools: [echo]", "tools: [delete_repo]"}, `consumer "team-c" lists tool "delete_repo" of MCP server "github", which the server's tool selector hides`},
 	}

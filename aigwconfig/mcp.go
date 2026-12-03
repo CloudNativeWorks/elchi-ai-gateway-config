@@ -208,6 +208,8 @@ func (s *MCPServer) validate() error {
 			for i, n := range names {
 				if !mcpToolRe.MatchString(n) {
 					errs = append(errs, fmt.Errorf("tools.%s[%d] %q is not a tool name (A-Z, a-z, 0-9, _ . / -, at most 128)", field, i, n))
+				} else if err := bareTool(s.Name, n); err != nil {
+					errs = append(errs, fmt.Errorf("tools.%s[%d]: %w", field, i, err))
 				}
 			}
 		}
@@ -220,6 +222,30 @@ func (s *MCPServer) validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// bareTool refuses a tool written with its server's prefix: selectors and
+// grants name a server's tool as the server lists it ("delete_repo"), never as
+// agents see it ("github__delete_repo") — that name matches nothing, so an
+// exclusion of it would exclude nothing.
+func bareTool(server, tool string) error {
+	if server != "" && strings.HasPrefix(tool, server+MCPToolSeparator) {
+		return fmt.Errorf("%q: name the tool without the %q prefix (%q), as the server lists it", tool, server+MCPToolSeparator, strings.TrimPrefix(tool, server+MCPToolSeparator))
+	}
+	return nil
+}
+
+// validSeed: a session seed is a secret of printable ASCII without spaces.
+func validSeed(s string) bool {
+	if len(s) < MinMCPSessionSeed {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *GatewayMCP) validate(requireKey bool) []error {
@@ -249,6 +275,8 @@ func validateConsumerMCP(grants []ConsumerMCP) []error {
 		for j, t := range g.Tools {
 			if !mcpToolRe.MatchString(t) {
 				errs = append(errs, fmt.Errorf("mcp[%d].tools[%d] %q is not a tool name (A-Z, a-z, 0-9, _ . / -, at most 128)", i, j, t))
+			} else if err := bareTool(g.Server, t); err != nil {
+				errs = append(errs, fmt.Errorf("mcp[%d].tools[%d]: %w", i, j, err))
 			} else if slices.Index(g.Tools, t) < j {
 				errs = append(errs, fmt.Errorf("mcp[%d].tools[%d]: %q is listed more than once", i, j, t))
 			}
@@ -295,17 +323,37 @@ func (m *Merged) validateMCP() error {
 	switch {
 	case served && m.MCPSessionSeed == "":
 		errs = append(errs, errors.New("spec.mcp.sessionSeed is required when a gateway serves MCP: it encrypts the session ids"))
-	case m.MCPSessionSeed != "" && len(m.MCPSessionSeed) < MinMCPSessionSeed:
-		errs = append(errs, fmt.Errorf("spec.mcp.sessionSeed must be at least %d characters", MinMCPSessionSeed))
+	case m.MCPSessionSeed != "" && !validSeed(m.MCPSessionSeed):
+		errs = append(errs, fmt.Errorf("spec.mcp.sessionSeed must be at least %d printable ASCII characters, no spaces", MinMCPSessionSeed))
 	}
 	return errors.Join(errs...)
 }
 
-// mcpWarnings lists MCP settings that are accepted but likely wrong.
+// mcpWarnings lists MCP settings that are accepted but likely wrong — one
+// line per server, tool or consumer group, never per consumer × tool (two
+// thousand consumers made eight thousand lines, logged on every reload); a
+// single consumer keeps its own line (the UI shows it on its page).
 func (m *Merged) mcpWarnings() []string {
 	var out []string
-	usable := func(c Consumer, g Gateway) bool {
-		return g.RequireKey && !c.Disabled && len(c.Keys) > 0 && (len(c.Gateways) == 0 || slices.Contains(c.Gateways, g.Name))
+	// a grant is about where the consumer may go, not whether it has a key
+	// yet (a consumer is made first, its key issued after)
+	reaches := func(c Consumer, g Gateway) bool {
+		return g.RequireKey && (len(c.Gateways) == 0 || slices.Contains(c.Gateways, g.Name))
+	}
+	for _, s := range m.MCPServers {
+		if s.Tools == nil {
+			continue
+		}
+		for _, e := range s.Tools.ExcludeRegex {
+			if re, err := regexp.Compile(e); err == nil && re.MatchString("") {
+				out = append(out, fmt.Sprintf("MCP server %q: tools.excludeRegex %q matches every tool name, so the server serves none", s.Name, e))
+			}
+		}
+		for _, e := range s.Tools.IncludeRegex {
+			if !strings.HasPrefix(e, "^") || !strings.HasSuffix(e, "$") {
+				out = append(out, fmt.Sprintf("MCP server %q: tools.includeRegex %q matches anywhere in a name (%q lets \"un%s_all\" through too): anchor it with ^ and $", s.Name, e, e, e))
+			}
+		}
 	}
 	for _, g := range m.Gateways {
 		if g.MCP == nil {
@@ -313,34 +361,71 @@ func (m *Merged) mcpWarnings() []string {
 		}
 		for _, s := range g.MCP.Servers {
 			if !slices.ContainsFunc(m.Consumers, func(c Consumer) bool {
-				return usable(c, g) && slices.ContainsFunc(c.MCP, func(x ConsumerMCP) bool { return x.Server == s })
+				return !c.Disabled && reaches(c, g) && slices.ContainsFunc(c.MCP, func(x ConsumerMCP) bool { return x.Server == s })
 			}) {
-				out = append(out, fmt.Sprintf("MCP server %q of gateway %q: no enabled consumer may use it, so none of its tools is listed", s, g.Name))
+				out = append(out, fmt.Sprintf("MCP server %q of gateway %q: no enabled consumer is granted it, so none of its tools is listed", s, g.Name))
 			}
 		}
 	}
-	// a grant is about where the consumer may go, not whether it has a key
-	// yet (a consumer is made first, its key issued after)
-	reaches := func(c Consumer, g Gateway) bool {
-		return g.RequireKey && (len(c.Gateways) == 0 || slices.Contains(c.Gateways, g.Name))
+	type group struct {
+		key   string
+		names []string
+	}
+	var order []string
+	groups := map[string]*group{}
+	add := func(key, consumer string) {
+		g := groups[key]
+		if g == nil {
+			g = &group{key: key}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.names = append(g.names, consumer)
 	}
 	for _, c := range m.Consumers {
 		for _, grant := range c.MCP {
 			if !slices.ContainsFunc(m.Gateways, func(g Gateway) bool {
 				return g.MCP != nil && slices.Contains(g.MCP.Servers, grant.Server) && reaches(c, g)
 			}) {
-				out = append(out, fmt.Sprintf("consumer %q may use MCP server %q, which no gateway it may use serves: the grant allows nothing", c.Name, grant.Server))
+				add("nogw\x00"+grant.Server, c.Name)
 			}
 			if s, ok := m.MCPServer(grant.Server); ok {
 				for _, t := range grant.Tools {
 					if !s.Tools.Allows(t) {
-						out = append(out, fmt.Sprintf("consumer %q lists tool %q of MCP server %q, which the server's tool selector hides: the entry allows nothing", c.Name, t, grant.Server))
+						add("hidden\x00"+grant.Server+"\x00"+t, c.Name)
 					}
 				}
 			}
 		}
 		if q := c.Quota; q != nil && (q.MCPCallsPerMinute > 0 || q.MCPCallsPerDay > 0) && len(c.MCP) == 0 {
-			out = append(out, fmt.Sprintf("consumer %q has an MCP call quota but may use no MCP server", c.Name))
+			add("quota", c.Name)
+		}
+	}
+	for _, k := range order {
+		names := groups[k].names
+		parts := strings.Split(k, "\x00")
+		who := fmt.Sprintf("consumer %q", names[0])
+		if len(names) > 1 {
+			shown := strings.Join(names[:min(3, len(names))], ", ")
+			if len(names) > 3 {
+				shown += fmt.Sprintf(" and %d more", len(names)-3)
+			}
+			who = fmt.Sprintf("%d consumers (%s)", len(names), shown)
+		}
+		one := len(names) == 1
+		pick := func(single, many string) string {
+			if one {
+				return single
+			}
+			return many
+		}
+		switch parts[0] {
+		case "nogw":
+			out = append(out, fmt.Sprintf("%s may use MCP server %q, which no gateway %s may use serves: the grant allows nothing", who, parts[1], pick("it", "they")))
+		case "hidden":
+			out = append(out, fmt.Sprintf("%s %s tool %q of MCP server %q, which the server's tool selector hides: the entry allows nothing", who, pick("lists", "list"), parts[2], parts[1]))
+		case "quota":
+			out = append(out, fmt.Sprintf("%s %s an MCP call quota but may use no MCP server", who, pick("has", "have")))
 		}
 	}
 	return out
