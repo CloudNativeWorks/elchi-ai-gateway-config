@@ -68,7 +68,58 @@ type SensitivePolicy struct {
 	Scope string `yaml:"scope" json:"scope,omitempty"`
 	// MaxScanBytes bounds what a request scan reads (default 2 MiB).
 	MaxScanBytes int `yaml:"maxScanBytes" json:"maxScanBytes,omitempty"`
+	// MCP says which directions of a gateway's MCP traffic the policy
+	// covers: the tools' arguments (and what users send) and their results
+	// (and what servers send). Both by default.
+	MCP *SensitiveMCP `yaml:"mcp" json:"mcp,omitempty"`
 }
+
+// SensitiveMCP turns a direction of the MCP scan off (nil: on).
+type SensitiveMCP struct {
+	Arguments *bool `yaml:"arguments" json:"arguments,omitempty"`
+	Results   *bool `yaml:"results" json:"results,omitempty"`
+}
+
+// ScansMCPArguments: the policy scans what MCP clients send (tool
+// arguments, prompt arguments, completions, their answers to servers).
+func (p SensitivePolicy) ScansMCPArguments() bool {
+	return p.Active() && (p.MCP == nil || p.MCP.Arguments == nil || *p.MCP.Arguments)
+}
+
+// ScansMCPResults: the policy scans what MCP servers send (tool results,
+// errors, their requests and log messages to clients).
+func (p SensitivePolicy) ScansMCPResults() bool {
+	return p.Active() && (p.MCP == nil || p.MCP.Results == nil || *p.MCP.Results)
+}
+
+// BlocksMCPResults: the result scan blocks some type — a result that cannot
+// be scanned must then not pass (the scanner's failure mode).
+func (p SensitivePolicy) BlocksMCPResults() bool {
+	if !p.ScansMCPResults() {
+		return false
+	}
+	for _, r := range p.Types {
+		if r.Action == SensitiveBlock {
+			return true
+		}
+	}
+	return slices.ContainsFunc(p.Custom, func(c CustomSensitive) bool { return c.Action == SensitiveBlock })
+}
+
+// mcpProtocolOnly are the JSON-RPC methods that carry only the protocol's
+// own data (capabilities, listings, pings): never scanned — a tool
+// description must not drop a whole listing. Every other method, unknown
+// ones included, is scanned.
+var mcpProtocolOnly = map[string]bool{
+	"initialize": true, "ping": true, "logging/setLevel": true,
+	"notifications/initialized": true, "notifications/cancelled": true, "notifications/roots/list_changed": true,
+	"notifications/tools/list_changed": true, "notifications/prompts/list_changed": true, "notifications/resources/list_changed": true,
+	"tools/list": true, "prompts/list": true, "resources/list": true, "resources/templates/list": true, "roots/list": true,
+}
+
+// MCPScans: a message of this JSON-RPC method (a request, a notification,
+// or the answer to one) is scanned.
+func MCPScans(method string) bool { return !mcpProtocolOnly[method] }
 
 // SensitiveRule is one type's policy.
 type SensitiveRule struct {
@@ -234,6 +285,17 @@ func (m *Merged) EffectiveSensitive(g *Gateway) SensitivePolicy {
 		if o.MaxScanBytes != 0 {
 			p.MaxScanBytes = o.MaxScanBytes
 		}
+		if o.MCP != nil {
+			if p.MCP == nil {
+				p.MCP = &SensitiveMCP{}
+			}
+			if o.MCP.Arguments != nil {
+				p.MCP.Arguments = o.MCP.Arguments
+			}
+			if o.MCP.Results != nil {
+				p.MCP.Results = o.MCP.Results
+			}
+		}
 	}
 	if g.Capture != nil && g.Capture.Redact != nil {
 		legacyRedact(&p, g.Capture.Redact)
@@ -265,6 +327,10 @@ func clonePolicy(p SensitivePolicy) SensitivePolicy {
 	if p.Allow != nil {
 		a := SensitiveAllow{Values: slices.Clone(p.Allow.Values), EmailDomains: slices.Clone(p.Allow.EmailDomains)}
 		out.Allow = &a
+	}
+	if p.MCP != nil {
+		m := *p.MCP
+		out.MCP = &m
 	}
 	return out
 }
