@@ -26,9 +26,10 @@ const (
 	MCPEgressPort = 10088
 	// MCPPath is the path a gateway's MCP endpoint is served on.
 	MCPPath = "/mcp"
-	// MCPTokenHeader carries a user's own token for a server that takes one
-	// (MCPServer.PersonalToken); the gateway sends it to the server as
-	// Authorization.
+	// MCPTokenHeader carries a user's own token for every server that takes
+	// one (MCPServer.PersonalToken); the gateway sends it to the server, as
+	// it was sent, in the server's PersonalTokenHeader (Authorization by
+	// default). MCPServerTokenHeader carries one server's own and wins.
 	MCPTokenHeader = "x-elchi-mcp-token"
 	// MCPToolSeparator joins a server's name and its tool's ("github__echo").
 	MCPToolSeparator = "__"
@@ -96,6 +97,11 @@ func (s *MCPServer) EffectivePersonalToken() MCPTokenMode {
 	}
 	return s.PersonalToken
 }
+
+// MCPServerTokenHeader is the header carrying a user's own token for one
+// server (x-elchi-mcp-token-<server>): it wins over MCPTokenHeader, so a user
+// with tokens for several servers sends each its own.
+func MCPServerTokenHeader(server string) string { return MCPTokenHeader + "-" + server }
 
 // EffectivePersonalTokenHeader is PersonalTokenHeader with its default,
 // lower-cased.

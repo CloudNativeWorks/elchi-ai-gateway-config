@@ -40,3 +40,12 @@ func TestMCPPersonalTokenHeader(t *testing.T) {
 		}
 	}
 }
+
+// One x-elchi-mcp-token went to every server taking users' own tokens: a user
+// with a jira token and a kubernetes key could not send both. A server's own
+// header, x-elchi-mcp-token-<server>, carries its token and wins.
+func TestMCPServerTokenHeader(t *testing.T) {
+	if got := MCPServerTokenHeader("kube"); got != "x-elchi-mcp-token-kube" {
+		t.Fatalf("%q", got)
+	}
+}
