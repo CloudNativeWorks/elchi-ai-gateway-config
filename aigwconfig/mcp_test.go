@@ -62,6 +62,9 @@ func TestMCPLoad(t *testing.T) {
 	if c.Quota.MCPCallsPerMinute != 60 || c.Quota.MCPCallsPerDay != 1000 {
 		t.Fatalf("quota %+v", c.Quota)
 	}
+	if sum := m.Summaries(); len(sum) != 3 || strings.Join(sum[2].MCP, ",") != "github,jira" || sum[0].MCP != nil {
+		t.Fatalf("summaries name the MCP servers a gateway serves: %+v", sum)
+	}
 	if w := strings.Join(m.Warnings(), "\n"); strings.Contains(w, "MCP") || strings.Contains(w, "mcp") {
 		t.Fatalf("a correct MCP set warns nothing about MCP: %s", w)
 	}

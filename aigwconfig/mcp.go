@@ -36,6 +36,19 @@ const (
 	MinMCPSessionSeed = 32
 )
 
+// The egress entry's access log contract: Envoy's header_to_metadata on the
+// egress moves what the extproc sends about each call into this dynamic
+// metadata namespace (and removes the headers before the server sees them);
+// the gateway's MCP call log reads it from the access log.
+const (
+	MCPLogNamespace = "io.elchi.aigw.mcp"
+	MCPLogConsumer  = "consumer" // from x-elchi-consumer
+	MCPLogGateway   = "gateway"  // from x-ai-eg-mcp-route
+	MCPLogServer    = "server"   // from x-ai-eg-mcp-backend
+	MCPLogMethod    = "method"   // from x-ai-eg-mcp-metadata-method
+	MCPLogTool      = "tool"     // from x-ai-eg-mcp-metadata-tool-name
+)
+
 // MCPSpec is the set-wide MCP setting (one file sets it).
 type MCPSpec struct {
 	// SessionSeed derives the key that encrypts MCP session ids. Every edge

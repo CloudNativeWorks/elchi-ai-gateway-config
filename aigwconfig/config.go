@@ -437,6 +437,8 @@ type GatewaySummary struct {
 	Models  []string     `json:"models"`
 	Limits  []string     `json:"limits,omitempty"`
 	Capture CaptureLevel `json:"capture"`
+	// MCP names the MCP servers the gateway serves.
+	MCP []string `json:"mcp,omitempty"`
 }
 
 // Warnings lists accepted-but-risky settings (logged by the supervisor and
@@ -475,6 +477,9 @@ func (m *Merged) Summaries() []GatewaySummary {
 		}
 		for _, l := range g.Limits {
 			s.Limits = append(s.Limits, l.MetadataKey)
+		}
+		if g.MCP != nil {
+			s.MCP = append([]string(nil), g.MCP.Servers...)
 		}
 		out = append(out, s)
 	}
