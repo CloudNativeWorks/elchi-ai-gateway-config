@@ -250,3 +250,16 @@ func TestMCPSeedRedacted(t *testing.T) {
 		t.Fatalf("seed logged: %s", s)
 	}
 }
+
+// A consumer with no key yet (made, its key not issued) is granted a server
+// a gateway it may use serves: no warning that no gateway serves it (seen
+// live 2026-12-03 — the grant read "allows nothing" until the key existed).
+func TestMCPGrantWarningIgnoresMissingKeys(t *testing.T) {
+	m, err := LoadFiles(mcpFiles(t, "      keys: [KEY_D]\n", "      keys: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(m.Warnings(), "\n"); strings.Contains(w, `consumer "team-d" may use MCP server`) {
+		t.Fatalf("a keyless consumer's grant warned: %s", w)
+	}
+}

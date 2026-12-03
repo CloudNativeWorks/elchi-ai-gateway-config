@@ -319,10 +319,15 @@ func (m *Merged) mcpWarnings() []string {
 			}
 		}
 	}
+	// a grant is about where the consumer may go, not whether it has a key
+	// yet (a consumer is made first, its key issued after)
+	reaches := func(c Consumer, g Gateway) bool {
+		return g.RequireKey && (len(c.Gateways) == 0 || slices.Contains(c.Gateways, g.Name))
+	}
 	for _, c := range m.Consumers {
 		for _, grant := range c.MCP {
 			if !slices.ContainsFunc(m.Gateways, func(g Gateway) bool {
-				return g.MCP != nil && slices.Contains(g.MCP.Servers, grant.Server) && usable(c, g)
+				return g.MCP != nil && slices.Contains(g.MCP.Servers, grant.Server) && reaches(c, g)
 			}) {
 				out = append(out, fmt.Sprintf("consumer %q may use MCP server %q, which no gateway it may use serves: the grant allows nothing", c.Name, grant.Server))
 			}
