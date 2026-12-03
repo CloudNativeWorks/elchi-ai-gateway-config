@@ -75,6 +75,11 @@ func (d *Document) validate() error {
 			errs = append(errs, fmt.Errorf("spec.consumers[%d] (%s): %w", i, d.Spec.Consumers[i].Name, err))
 		}
 	}
+	for i := range d.Spec.MCPServers {
+		if err := d.Spec.MCPServers[i].validate(); err != nil {
+			errs = append(errs, fmt.Errorf("spec.mcpServers[%d] (%s): %w", i, d.Spec.MCPServers[i].Name, err))
+		}
+	}
 	for i := range d.Spec.Pricing {
 		if err := d.Spec.Pricing[i].validate(); err != nil {
 			errs = append(errs, fmt.Errorf("spec.pricing[%d] (%s): %w", i, d.Spec.Pricing[i].Model, err))
@@ -121,6 +126,9 @@ func (g *Gateway) validate() error {
 		for _, e := range m.validateProviders() {
 			errs = append(errs, fmt.Errorf("models[%d] (%s): %w", i, m.Model, e))
 		}
+	}
+	if g.MCP != nil {
+		errs = append(errs, g.MCP.validate(g.RequireKey)...)
 	}
 	if g.Failover != nil {
 		for _, e := range g.Failover.validate() {
@@ -428,6 +436,9 @@ func (m *Merged) validate() error {
 	}
 
 	if err := m.validateConsumers(providers, gateways); err != nil {
+		errs = append(errs, err)
+	}
+	if err := m.validateMCP(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)

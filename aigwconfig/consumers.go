@@ -29,6 +29,8 @@ type Consumer struct {
 	Quota *Quota `yaml:"quota" json:"quota,omitempty"`
 	// Disabled refuses every key of the consumer (401) and keeps its usage.
 	Disabled bool `yaml:"disabled" json:"disabled,omitempty"`
+	// MCP grants MCP servers' tools; none by default.
+	MCP []ConsumerMCP `yaml:"mcp" json:"mcp,omitempty"`
 }
 
 // Quota is a consumer's limits; zero means no limit. Periods are calendar
@@ -42,6 +44,9 @@ type Quota struct {
 	// computed from token usage × spec.pricing.
 	CostPerDay   float64 `yaml:"costPerDay" json:"costPerDay,omitempty"`
 	CostPerMonth float64 `yaml:"costPerMonth" json:"costPerMonth,omitempty"`
+	// MCPCallsPerMinute / MCPCallsPerDay cap MCP tool calls (tools/call).
+	MCPCallsPerMinute uint64 `yaml:"mcpCallsPerMinute" json:"mcpCallsPerMinute,omitempty"`
+	MCPCallsPerDay    uint64 `yaml:"mcpCallsPerDay" json:"mcpCallsPerDay,omitempty"`
 }
 
 // Bounds of the numbers a set may hold: counts a JavaScript number carries
@@ -107,6 +112,7 @@ func (c *Consumer) validate() error {
 		}
 		seen[k] = true
 	}
+	errs = append(errs, validateConsumerMCP(c.MCP)...)
 	if q := c.Quota; q != nil {
 		for name, v := range map[string]float64{"costPerDay": q.CostPerDay, "costPerMonth": q.CostPerMonth} {
 			if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
@@ -116,7 +122,8 @@ func (c *Consumer) validate() error {
 			}
 		}
 		for name, v := range map[string]uint64{"tokensPerDay": q.TokensPerDay, "tokensPerMonth": q.TokensPerMonth,
-			"requestsPerMinute": q.RequestsPerMinute, "requestsPerDay": q.RequestsPerDay} {
+			"requestsPerMinute": q.RequestsPerMinute, "requestsPerDay": q.RequestsPerDay,
+			"mcpCallsPerMinute": q.MCPCallsPerMinute, "mcpCallsPerDay": q.MCPCallsPerDay} {
 			if v > MaxCount {
 				errs = append(errs, fmt.Errorf("quota.%s must be at most %d (what a browser carries exactly)", name, MaxCount))
 			}

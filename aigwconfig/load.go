@@ -222,6 +222,13 @@ func merge(docs []Document, sources []string) *Merged {
 			}
 			m.sensitiveFiles = append(m.sensitiveFiles, sources[i])
 		}
+		m.MCPServers = append(m.MCPServers, docs[i].Spec.MCPServers...)
+		if mc := docs[i].Spec.MCP; mc != nil {
+			if m.mcpFiles == nil {
+				m.MCPSessionSeed = mc.SessionSeed
+			}
+			m.mcpFiles = append(m.mcpFiles, sources[i])
+		}
 		if c := docs[i].Spec.Capture; c != nil {
 			for _, r := range c.Recipients {
 				if !slices.Contains(m.Recipients, r) {

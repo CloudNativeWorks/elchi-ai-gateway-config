@@ -91,6 +91,10 @@ type Spec struct {
 	Pricing []Price `yaml:"pricing" json:"pricing,omitempty"`
 	// Sensitive is the project's sensitive-data policy (one file sets it).
 	Sensitive *SensitivePolicy `yaml:"sensitive" json:"sensitive,omitempty"`
+	// MCPServers are the MCP servers the gateways may serve (Gateway.MCP).
+	MCPServers []MCPServer `yaml:"mcpServers" json:"mcpServers,omitempty"`
+	// MCP is the set-wide MCP setting (one file sets it).
+	MCP *MCPSpec `yaml:"mcp" json:"mcp,omitempty"`
 }
 
 // CaptureSpec is the set-wide part of request capture.
@@ -221,6 +225,9 @@ type Gateway struct {
 	// Failover: how its models with several providers retry (defaults:
 	// EffectiveFailover).
 	Failover *Failover `yaml:"failover" json:"failover,omitempty"`
+	// MCP serves MCP servers' tools on the gateway (at MCPPath); requires a
+	// key: consumers are granted tools one by one (Consumer.MCP).
+	MCP *GatewayMCP `yaml:"mcp" json:"mcp,omitempty"`
 }
 
 // Metadata labels a document for logs/configz; it has no runtime effect.
@@ -391,6 +398,10 @@ type Merged struct {
 	Pricing   []Price    `json:"pricing,omitempty"`
 	// Sensitive is spec.sensitive (omitted from the hash when unset).
 	Sensitive *SensitivePolicy `json:"sensitive,omitempty"`
+	// MCPServers and MCPSessionSeed are spec.mcpServers and
+	// spec.mcp.sessionSeed (omitted from the hash when unset).
+	MCPServers     []MCPServer `json:"mcpServers,omitempty"`
+	MCPSessionSeed string      `json:"mcpSessionSeed,omitempty"`
 	// Sources are the file paths that contributed, in load order. Excluded
 	// from the hash so identical content in renamed files stays Unchanged.
 	Sources []string `json:"-"`
@@ -398,6 +409,8 @@ type Merged struct {
 	looseFiles []string
 	// sensitiveFiles are the sources that set spec.sensitive (one may).
 	sensitiveFiles []string
+	// mcpFiles are the sources that set spec.mcp (one may).
+	mcpFiles []string
 }
 
 // Hash returns the full content hash of the merged config.
@@ -433,6 +446,7 @@ func (m *Merged) Warnings() []string {
 	out = append(out, m.consumerWarnings()...)
 	out = append(out, m.sensitiveWarnings()...)
 	out = append(out, m.mixedAPIWarnings()...)
+	out = append(out, m.mcpWarnings()...)
 	for _, f := range m.looseFiles {
 		out = append(out, f+" is readable beyond its owner; conf.d files carry provider credentials and Envoy's user is in the elchi group — chmod 0600")
 	}
