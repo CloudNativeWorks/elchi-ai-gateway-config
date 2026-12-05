@@ -279,7 +279,10 @@ func (m *Merged) mixedAPIWarnings() []string {
 				}
 			}
 			if native && other {
-				out = append(out, fmt.Sprintf("model %q of gateway %q mixes a native anthropic provider (Messages API only) with OpenAI-format providers: a request in either API fails on the other kind; use aws-anthropic or gcp-anthropic for Claude here", md.Model, g.Name))
+				// the Messages API reaches OpenAI-format providers too (the
+				// engine translates); only an OpenAI-format request that
+				// lands on the native provider fails
+				out = append(out, fmt.Sprintf("model %q of gateway %q mixes a native anthropic provider with OpenAI-format providers: an OpenAI-format request (/v1/chat/completions) that lands on the native anthropic provider fails (422 unsupported API schema); use aws-anthropic or gcp-anthropic for Claude here", md.Model, g.Name))
 			}
 		}
 	}

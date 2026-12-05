@@ -240,7 +240,10 @@ func (m *Merged) consumerWarnings() []string {
 			}
 		}
 		if c.Quota.HasCost() && len(m.Pricing) == 0 {
-			out = append(out, fmt.Sprintf("consumer %q has a cost quota but spec.pricing is empty: its cost stays 0", c.Name))
+			// not "its cost stays 0": the gateway refuses a cost-quota
+			// consumer every model it has no price for (403
+			// model_not_priced), here every model
+			out = append(out, fmt.Sprintf("consumer %q has a cost quota but spec.pricing is empty: every request it sends is refused (403 model_not_priced) until the models it uses have prices", c.Name))
 		}
 		served := map[string]bool{}
 		for _, g := range m.Gateways {

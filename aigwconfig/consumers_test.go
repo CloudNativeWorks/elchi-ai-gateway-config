@@ -178,3 +178,18 @@ func TestKeyHash(t *testing.T) {
 		t.Fatalf("hash %q", h)
 	}
 }
+
+// A cost quota with no prices refuses every request (the sidecar's model
+// phase: 403 model_not_priced); the warning said "its cost stays 0".
+func TestWarningCostQuotaWithoutPricingSaysRefused(t *testing.T) {
+	m := &Merged{Consumers: []Consumer{{Name: "c", Quota: &Quota{CostPerDay: 5}}}}
+	for _, w := range m.consumerWarnings() {
+		if strings.Contains(w, "spec.pricing is empty") {
+			if !strings.Contains(w, "403 model_not_priced") || strings.Contains(w, "stays 0") {
+				t.Fatalf("warning %q", w)
+			}
+			return
+		}
+	}
+	t.Fatal("no warning for a cost quota without pricing")
+}
