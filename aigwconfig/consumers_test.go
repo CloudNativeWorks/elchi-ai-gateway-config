@@ -81,7 +81,8 @@ func TestPricing(t *testing.T) {
 	if _, ok := m.PriceOf("openai-prod", "unpriced"); ok {
 		t.Fatal("no price for an unpriced model")
 	}
-	p := Price{InputPerMTok: 2, OutputPerMTok: 8, CachedInputPerMTok: 1}
+	one := 1.0
+	p := Price{InputPerMTok: 2, OutputPerMTok: 8, CachedInputPerMTok: &one}
 	// 1M input of which 400k cached, 500k output: 600k×2 + 400k×1 + 500k×8 = 5.6
 	if got := p.Cost(1_000_000, 500_000, 400_000); math.Abs(got-5.6) > 1e-9 {
 		t.Fatalf("cost %v", got)

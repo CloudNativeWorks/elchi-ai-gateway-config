@@ -63,11 +63,23 @@ func (q *Quota) HasCost() bool { return q != nil && (q.CostPerDay > 0 || q.CostP
 // Price is what a model costs per million tokens. Provider is optional: a
 // price for the model on any provider, overridden by a provider-specific one.
 type Price struct {
-	Provider           string  `yaml:"provider" json:"provider,omitempty"`
-	Model              string  `yaml:"model" json:"model"`
-	InputPerMTok       float64 `yaml:"inputPerMTok" json:"inputPerMTok"`
-	OutputPerMTok      float64 `yaml:"outputPerMTok" json:"outputPerMTok"`
-	CachedInputPerMTok float64 `yaml:"cachedInputPerMTok" json:"cachedInputPerMTok,omitempty"`
+	Provider      string  `yaml:"provider" json:"provider,omitempty"`
+	Model         string  `yaml:"model" json:"model"`
+	InputPerMTok  float64 `yaml:"inputPerMTok" json:"inputPerMTok"`
+	OutputPerMTok float64 `yaml:"outputPerMTok" json:"outputPerMTok"`
+	// CachedInputPerMTok is the rate of input tokens read from the provider's
+	// cache: unset (nil) is the input rate, 0 is free (a provider that does
+	// not charge them).
+	CachedInputPerMTok *float64 `yaml:"cachedInputPerMTok,omitempty" json:"cachedInputPerMTok,omitempty"`
+}
+
+// CachedRate is the rate cached input tokens cost: the cached rate when one
+// is set (0 = free), else the input rate.
+func (p Price) CachedRate() float64 {
+	if p.CachedInputPerMTok != nil {
+		return *p.CachedInputPerMTok
+	}
+	return p.InputPerMTok
 }
 
 // Cost is the price of the given token counts. Cached input tokens are
@@ -75,11 +87,7 @@ type Price struct {
 // set.
 func (p Price) Cost(input, output, cachedInput uint64) float64 {
 	cached := min(cachedInput, input)
-	rate := p.CachedInputPerMTok
-	if rate == 0 {
-		rate = p.InputPerMTok
-	}
-	return (float64(input-cached)*p.InputPerMTok + float64(cached)*rate + float64(output)*p.OutputPerMTok) / 1e6
+	return (float64(input-cached)*p.InputPerMTok + float64(cached)*p.CachedRate() + float64(output)*p.OutputPerMTok) / 1e6
 }
 
 // KeyPrefix starts every elchi virtual key.
@@ -137,7 +145,11 @@ func (p *Price) validate() error {
 	if p.Model == "" {
 		errs = append(errs, errors.New("model is required"))
 	}
-	for name, v := range map[string]float64{"inputPerMTok": p.InputPerMTok, "outputPerMTok": p.OutputPerMTok, "cachedInputPerMTok": p.CachedInputPerMTok} {
+	rates := map[string]float64{"inputPerMTok": p.InputPerMTok, "outputPerMTok": p.OutputPerMTok}
+	if p.CachedInputPerMTok != nil {
+		rates["cachedInputPerMTok"] = *p.CachedInputPerMTok
+	}
+	for name, v := range rates {
 		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			errs = append(errs, fmt.Errorf("%s must be a non-negative amount", name))
 		} else if v > MaxPrice {
